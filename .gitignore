@@ -1,0 +1,59 @@
+# AETF-Agent .gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Environment
+.env
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Data
+database/duckdb/*.duckdb
+database/parquet/**/*.parquet
+database/sqlite/*.db
+*.parquet
+
+# Cache
+.cache/
+.pytest_cache/
+.mypy_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Temporary
+*.tmp
+*.bak
+
+# Exports (user-generated data)
+exports/history/
+exports/*.html
+
+# Logs
+logs/
+
+# Streamlit
+.streamlit/secrets.toml
+# Local git config
+.gitconfig_local
