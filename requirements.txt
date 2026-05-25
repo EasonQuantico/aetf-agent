@@ -1,0 +1,43 @@
+﻿# AETF-Agent Dependencies (精简版)
+# Core
+python-dotenv>=1.0.0
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+
+# Data
+pandas>=2.1.0
+numpy>=1.26.0
+akshare>=1.12.0
+
+# Storage
+duckdb>=0.10.0
+pyarrow>=14.0.0
+
+# FastAPI
+fastapi>=0.109.0
+uvicorn>=0.27.0
+python-multipart>=0.0.6
+websockets>=12.0
+
+# LangGraph & LLM
+langgraph>=0.0.30
+langchain>=0.1.0
+langchain-core>=0.1.0
+langchain-openai>=0.0.2
+langchain-anthropic>=0.1.0
+langchain-community>=0.0.10
+
+# Quant
+pandas-ta>=0.3.14b0
+empyrical>=0.5.5
+
+# Visualization
+streamlit>=1.30.0
+plotly>=5.18.0
+
+# Utilities
+httpx>=0.26.0
+tenacity>=8.2.0
+loguru>=0.7.0
+rich>=13.7.0
+click>=8.1.0
