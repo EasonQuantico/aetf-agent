@@ -33,6 +33,9 @@ async def get_etf_pool(n: int = Query(100, ge=1, le=500)):
     """获取 ETF 数据池"""
     try:
         df = _etf_pool.fetch_top_etfs(n=n)
+        # Ensure we return at most n items (cache may hold more)
+        if len(df) > n:
+            df = df.head(n)
         items = df.to_dict(orient="records")
         # Convert NaN/inf to None for JSON serialization
         import math
@@ -69,7 +72,9 @@ async def get_stock_pool(
                 "159915", "512760", "515790", "159928", "512200",
                 "512660", "515180", "515700", "159941", "512170",
             ]
-        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes)
+        # Override config stock_min_repeat with the request parameter
+        _stock_pool.config.stock_min_repeat = min_repeat
+        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes, force_refresh=True)
         items = df.to_dict(orient="records")
         # Convert NaN/inf to None for JSON serialization
         import math
