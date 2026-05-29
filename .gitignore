@@ -49,6 +49,7 @@ Thumbs.db
 # Exports (user-generated data)
 exports/history/
 exports/*.html
+exports/*.xlsx
 
 # Logs
 logs/
@@ -57,3 +58,7 @@ logs/
 .streamlit/secrets.toml
 # Local git config
 .gitconfig_local
+
+# Node.js
+node_modules/
+frontend/dist/
