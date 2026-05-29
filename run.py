@@ -7,6 +7,7 @@ AI 多智能体驱动的 A 股行业 ETF 研究与策略验证平台
   python run.py                     # 启动所有服务 (API + 前端)
   python run.py --api-only          # 仅启动 API 后端
   python run.py --frontend-only     # 仅启动 Streamlit 前端
+  python run.py --frontend-react    # 启动 React 前端 (Vite)
   python run.py --no-browser        # 不自动打开浏览器
   python run.py --api-port 9000     # 自定义 API 端口
   python run.py --fe-port 9500      # 自定义前端端口
@@ -130,6 +131,31 @@ def start_frontend(port=8501):
     return proc
 
 
+def start_frontend_react(port=5173):
+    """启动 React 前端 (Vite dev server)"""
+    frontend_dir = PROJECT_ROOT / "frontend"
+    if not frontend_dir.exists():
+        print(f"  {RED}✗{RESET} frontend/ 目录不存在")
+        return None
+    print(f"  {GREEN}▶{RESET} React 前端 (Vite) {DIM}(http://localhost:{port}){RESET}")
+    env = os.environ.copy()
+    env["VITE_PORT"] = str(port)
+    # On Windows, npm needs shell=True or use npm.cmd
+    use_shell = sys.platform == "win32"
+    proc = subprocess.Popen(
+        ["npm", "run", "dev"],
+        cwd=str(frontend_dir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        shell=use_shell,
+    )
+    return proc
+
+
 def wait_for_server(port, name="服务", timeout=15):
     """等待服务就绪"""
     import urllib.request
@@ -175,10 +201,12 @@ def main():
     )
     parser.add_argument("--api-only", action="store_true", help="仅启动 API 后端")
     parser.add_argument("--frontend-only", action="store_true", help="仅启动 Streamlit 前端")
+    parser.add_argument("--frontend-react", action="store_true", help="启动 React 前端 (Vite)")
     parser.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
     parser.add_argument("--api-host", default="0.0.0.0", help="API 监听地址 (默认 0.0.0.0)")
     parser.add_argument("--api-port", type=int, default=8000, help="API 端口 (默认 8000)")
     parser.add_argument("--fe-port", type=int, default=8501, help="前端端口 (默认 8501)")
+    parser.add_argument("--react-port", type=int, default=5173, help="React 前端端口 (默认 5173)")
     args = parser.parse_args()
 
     print_banner()
@@ -196,7 +224,13 @@ def main():
     os.chdir(PROJECT_ROOT)
 
     start_be = not args.frontend_only
-    start_fe = not args.api_only
+    # React frontend replaces Streamlit; --frontend-react takes priority over --frontend-only
+    if args.frontend_react:
+        start_fe = False
+        start_react = not args.frontend_only
+    else:
+        start_fe = not args.api_only
+        start_react = False
     procs = []
 
     try:
@@ -206,6 +240,15 @@ def main():
         if start_fe:
             time.sleep(1)
             procs.append(start_frontend(args.fe_port))
+        if start_react:
+            time.sleep(1)
+            react_proc = start_frontend_react(args.react_port)
+            if react_proc:
+                procs.append(react_proc)
+            else:
+                print(f"  {RED}React 前端启动失败{RESET}")
+                if not start_be:
+                    return
 
         if not procs:
             print(f"  {YELLOW}没有选择任何服务{RESET}")
@@ -217,6 +260,8 @@ def main():
             wait_for_server(args.api_port, "API", 15)
         if start_fe:
             wait_for_server(args.fe_port, "前端", 20)
+        if start_react:
+            wait_for_server(args.react_port, "React 前端", 20)
 
         # 输出信息
         print(f"\n  {GREEN}{BOLD}✅ 服务已启动{RESET}")
@@ -225,11 +270,15 @@ def main():
             print(f"    {GREEN}●{RESET} API 文档: http://localhost:{args.api_port}/docs")
         if start_fe:
             print(f"    {GREEN}●{RESET} 前端:     http://localhost:{args.fe_port}")
+        if start_react:
+            print(f"    {GREEN}●{RESET} React:   http://localhost:{args.react_port}")
 
         # 打开浏览器
         if not args.no_browser:
             time.sleep(1)
-            if start_fe:
+            if start_react:
+                webbrowser.open(f"http://localhost:{args.react_port}")
+            elif start_fe:
                 webbrowser.open(f"http://localhost:{args.fe_port}")
             elif start_be:
                 webbrowser.open(f"http://localhost:{args.api_port}/docs")
