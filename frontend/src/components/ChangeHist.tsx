@@ -20,7 +20,11 @@ export default function ChangeHist({ data, title = '涨跌幅分布' }: ChangeHi
 
   const counts = bins.map(bin => ({
     ...bin,
-    count: data.filter(v => v > bin.min && v <= bin.max).length,
+    count: bin.label === '0%'
+      ? data.filter(v => v === 0).length
+      : bin.label === '-3~0%'
+        ? data.filter(v => v > bin.min && v < 0).length
+        : data.filter(v => v > bin.min && v <= bin.max).length,
   }));
 
   const option = {
