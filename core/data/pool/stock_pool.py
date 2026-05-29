@@ -1,0 +1,337 @@
+"""Stock data pool with market classification, industry classification, and repeat filtering."""
+
+import time
+import pandas as pd
+from datetime import datetime
+from typing import Optional, List, Dict
+from loguru import logger
+
+from core.data.pool.config import PoolConfig
+from core.data.pool.rate_limiter import RateLimiter
+from core.data.etf_pool.classifier import classify_etf, INDUSTRIES, INDUSTRY_CATEGORIES
+
+
+# Market classification rules
+def classify_market(code: str) -> str:
+    """Classify stock market based on code.
+
+    Args:
+        code: Stock code
+
+    Returns:
+        Market type: "A" (A-share), "HK" (Hong Kong), "US" (US)
+    """
+    code = str(code).strip()
+
+    # US: contains letters (e.g., AAPL, TSLA)
+    if any(c.isalpha() for c in code):
+        return "US"
+
+    # Hong Kong: 5 digits (e.g., 00700)
+    # Note: HK stocks use 5-digit codes, A-share uses 6-digit codes
+    if len(code) == 5 and code[0] == "0":
+        return "HK"
+
+    # A-share (Science and Technology Innovation Board): starts with 688
+    if code.startswith("688"):
+        return "A"
+
+    # A-share: 6 digits starting with 0, 3, 6
+    if len(code) == 6 and code[0] in ("0", "3", "6"):
+        return "A"
+
+    # Default to A-share
+    return "A"
+
+
+def is_science_board(code: str) -> bool:
+    """Check if stock is on Science and Technology Innovation Board (科创板).
+
+    Args:
+        code: Stock code
+
+    Returns:
+        True if stock is on Science and Technology Innovation Board
+    """
+    code = str(code).strip()
+    return code.startswith("688")
+
+
+class StockPool:
+    """Stock data pool with market classification and repeat filtering."""
+
+    def __init__(self, config: PoolConfig, rate_limiter: RateLimiter):
+        """Initialize stock pool.
+
+        Args:
+            config: Pool configuration
+            rate_limiter: Rate limiter instance
+        """
+        self.config = config
+        self.rate_limiter = rate_limiter
+        self._cache: Optional[pd.DataFrame] = None
+        self._cache_time: float = 0
+        self._provider = None  # Lazy-loaded data provider
+
+    def _classify_stock_market(self, code: str) -> str:
+        """Classify stock market with Chinese labels.
+
+        Rules:
+            - 5-digit numeric → 港股
+            - Contains letters → 美股
+            - 688 prefix → 科创板
+            - Other 6-digit → A股 (default)
+
+        Args:
+            code: Stock code
+
+        Returns:
+            Market type string in Chinese: "港股", "美股", "科创板", "A股"
+        """
+        code = str(code).strip()
+
+        # US: contains letters (e.g., AAPL, TSLA)
+        if any(c.isalpha() for c in code):
+            return "美股"
+
+        # Hong Kong: 5 digits (e.g., 00700)
+        if len(code) == 5 and code.isdigit():
+            return "港股"
+
+        # Science and Technology Innovation Board (科创板): 688 prefix
+        if code.startswith("688"):
+            return "科创板"
+
+        # Default: A-share (6-digit)
+        return "A股"
+
+    def _get_stock_industry(self, code: str, etf_meta: Dict) -> tuple:
+        """Get stock industry from ETF source or provider fallback.
+
+        Args:
+            code: Stock code
+            etf_meta: Dictionary mapping ETF code to its metadata
+
+        Returns:
+            Tuple of (industry, sub_industry)
+        """
+        # Try to get industry from the stock's source ETF
+        # This is handled in extract_stocks_from_etfs via etf_list
+        # Here we provide a provider-based fallback
+        try:
+            provider = self._get_provider()
+            if provider is None:
+                return ("未分类", "未分类")
+
+            # Try stock_individual_info_em for industry info
+            import akshare as ak
+            result = provider._call_with_timeout(
+                ak.stock_individual_info_em, symbol=code, _timeout=10
+            )
+            if result is not None and not result.empty:
+                info = {}
+                for _, row in result.iterrows():
+                    key = str(row.iloc[0]).strip()
+                    val = row.iloc[1]
+                    if "行业" in key:
+                        info["industry"] = str(val)
+                    elif "板块" in key:
+                        info["sub_industry"] = str(val)
+                if info.get("industry"):
+                    return (info["industry"], info.get("sub_industry", "未分类"))
+        except Exception:
+            pass
+
+        return ("未分类", "未分类")
+
+    def _get_provider(self):
+        """Lazy-load data provider."""
+        if self._provider is None:
+            from core.data.astock.provider import get_data_provider
+            self._provider = get_data_provider()
+        return self._provider
+
+    def extract_stocks_from_etfs(self, etf_codes: List[str], etf_meta: Dict = None, force_refresh: bool = False) -> pd.DataFrame:
+        """Extract stocks from ETF holdings, filter by repeat count.
+
+        Args:
+            etf_codes: List of ETF codes to analyze
+            etf_meta: Dictionary mapping ETF code to its metadata (industry, sub_industry)
+            force_refresh: Force refresh even if cache is valid
+
+        Returns:
+            DataFrame with stocks that appear >= min_repeat times
+        """
+        # Check cache
+        if not force_refresh and self._is_cache_valid():
+            logger.info(f"Stock pool: returning cached data ({len(self._cache)} stocks)")
+            return self._cache
+
+        # Import provider here to avoid circular imports
+        from core.data.astock.provider import get_data_provider
+
+        provider = get_data_provider()
+
+        # Build ETF metadata if not provided
+        if etf_meta is None:
+            etf_meta = {}
+            for etf_code in etf_codes:
+                # Try to get from builtin pool first
+                from core.data.astock.provider import _BUILTIN_ETF_POOL
+                for etf in _BUILTIN_ETF_POOL:
+                    if etf.get("code") == etf_code:
+                        etf_meta[etf_code] = etf
+                        break
+                if etf_code not in etf_meta:
+                    # Classify by name if available
+                    etf_meta[etf_code] = {"code": etf_code, "industry": "未分类", "sub_industry": "未分类"}
+
+        # Collect all holdings
+        all_holdings = []
+        for i, etf_code in enumerate(etf_codes):
+            # Rate limit
+            if not self.rate_limiter.acquire():
+                logger.warning(f"Stock pool: rate limiter timeout at ETF {i}")
+                continue
+
+            try:
+                holdings = provider.get_etf_holdings(etf_code)
+                if not holdings.empty:
+                    holdings["etf_code"] = etf_code
+                    all_holdings.append(holdings)
+            except Exception as e:
+                logger.debug(f"Stock pool: failed to get holdings for {etf_code}: {e}")
+
+        if not all_holdings:
+            logger.error("Stock pool: no holdings data collected")
+            return pd.DataFrame()
+
+        # Combine all holdings
+        df = pd.concat(all_holdings, ignore_index=True)
+
+        # Count stock occurrences
+        stock_counts = df.groupby("stock_code").agg(
+            stock_name=("stock_name", "first"),
+            count=("stock_code", "size"),
+            etf_list=("etf_code", lambda x: ",".join(sorted(set(x)))),
+        ).reset_index()
+
+        # Add weight sum if available
+        if "weight" in df.columns:
+            weight_sums = df.groupby("stock_code")["weight"].sum().reset_index()
+            weight_sums.columns = ["stock_code", "weight_sum"]
+            stock_counts = stock_counts.merge(weight_sums, on="stock_code", how="left")
+
+        # Filter by minimum repeat count
+        stock_counts = stock_counts[stock_counts["count"] >= self.config.stock_min_repeat]
+
+        # Add market classification (Chinese labels)
+        stock_counts["market"] = stock_counts["stock_code"].apply(self._classify_stock_market)
+        stock_counts["is_science_board"] = stock_counts["stock_code"].apply(is_science_board)
+
+        # Add industry classification (from source ETFs, with provider fallback)
+        stock_counts["industry"] = ""
+        stock_counts["sub_industry"] = ""
+        for idx, row in stock_counts.iterrows():
+            etf_list = str(row.get("etf_list", ""))
+            industry_found = False
+            if etf_list:
+                # Use the first ETF's industry as the stock's industry
+                first_etf = etf_list.split(",")[0].strip()
+                if first_etf in etf_meta:
+                    meta = etf_meta[first_etf]
+                    ind = meta.get("industry", "")
+                    sub_ind = meta.get("sub_industry", "")
+                    if ind:
+                        stock_counts.at[idx, "industry"] = ind
+                        stock_counts.at[idx, "sub_industry"] = sub_ind
+                        industry_found = True
+            # Fallback: try provider lookup if no industry from ETF
+            if not industry_found:
+                try:
+                    ind, sub_ind = self._get_stock_industry(row["stock_code"], etf_meta)
+                    stock_counts.at[idx, "industry"] = ind
+                    stock_counts.at[idx, "sub_industry"] = sub_ind
+                except Exception:
+                    stock_counts.at[idx, "industry"] = "未分类"
+                    stock_counts.at[idx, "sub_industry"] = "未分类"
+
+        # Sort by count descending
+        stock_counts = stock_counts.sort_values("count", ascending=False).reset_index(drop=True)
+
+        # Fetch stock quotes for detailed data
+        logger.info(f"Stock pool: fetching quotes for {len(stock_counts)} stocks...")
+        stock_counts = self._fetch_stock_quotes(stock_counts, provider)
+
+        # Add fetch timestamp
+        stock_counts["fetch_time"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        # Update cache
+        self._cache = stock_counts
+        self._cache_time = time.time()
+
+        logger.info(f"Stock pool: extracted {len(stock_counts)} stocks with >= {self.config.stock_min_repeat} repeats")
+        return stock_counts
+
+    def _fetch_stock_quotes(self, df: pd.DataFrame, provider) -> pd.DataFrame:
+        """Fetch stock quotes for detailed data.
+
+        Args:
+            df: DataFrame with stock_code column
+            provider: Data provider instance
+
+        Returns:
+            DataFrame with additional quote columns:
+            - current_price, change_pct, volume, amount (existing)
+            - close, turnover_rate (new)
+        """
+        # Initialize new columns
+        df["current_price"] = None
+        df["change_pct"] = None
+        df["volume"] = None
+        df["amount"] = None
+        df["close"] = None
+        df["turnover_rate"] = None
+
+        for idx, row in df.iterrows():
+            stock_code = row["stock_code"]
+            market = row["market"]
+
+            # Rate limit
+            if not self.rate_limiter.acquire():
+                logger.warning(f"Stock pool: rate limiter timeout at stock {idx}")
+                continue
+
+            try:
+                # Get stock quote
+                quote = provider.get_stock_quote(stock_code)
+                if quote and isinstance(quote, dict):
+                    df.at[idx, "current_price"] = quote.get("current_price")
+                    df.at[idx, "change_pct"] = quote.get("change_pct")
+                    df.at[idx, "volume"] = quote.get("volume")
+                    df.at[idx, "amount"] = quote.get("amount")
+                    df.at[idx, "close"] = quote.get("close")
+                    df.at[idx, "turnover_rate"] = quote.get("turn_over_rate")
+            except Exception as e:
+                logger.debug(f"Stock pool: failed to get quote for {stock_code}: {e}")
+
+        # Convert to numeric
+        for col in ["current_price", "change_pct", "volume", "amount", "close", "turnover_rate"]:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        return df
+
+    def _is_cache_valid(self) -> bool:
+        """Check if cache is still valid."""
+        if self._cache is None:
+            return False
+        return (time.time() - self._cache_time) < self.config.cache_ttl_seconds
+
+    def get_cache_info(self) -> dict:
+        """Get cache information."""
+        return {
+            "cached": self._cache is not None,
+            "cache_size": len(self._cache) if self._cache is not None else 0,
+            "cache_age_seconds": time.time() - self._cache_time if self._cache_time > 0 else 0,
+            "cache_ttl": self.config.cache_ttl_seconds,
+        }
