@@ -1,0 +1,145 @@
+"""Data pool API endpoints.
+
+/api/pool/etf     - Get ETF data pool
+/api/pool/stock   - Get stock data pool
+/api/pool/export  - Export pool data to Excel
+"""
+
+from fastapi import APIRouter, Query, HTTPException
+from fastapi.responses import FileResponse
+from typing import Optional, List
+import os
+from datetime import datetime
+from loguru import logger
+
+from core.data.pool.config import PoolConfig
+from core.data.pool.rate_limiter import RateLimiter
+from core.data.pool.etf_pool import ETFPool
+from core.data.pool.stock_pool import StockPool
+from core.data.pool.exporter import ExcelExporter
+
+router = APIRouter(prefix="/pool", tags=["数据池"])
+
+# Shared instances
+_config = PoolConfig()
+_rate_limiter = RateLimiter(calls_per_second=2.0, burst_size=5)
+_etf_pool = ETFPool(_config, _rate_limiter)
+_stock_pool = StockPool(_config, _rate_limiter)
+_exporter = ExcelExporter(_config)
+
+
+@router.get("/etf", summary="获取 ETF 数据池")
+async def get_etf_pool(n: int = Query(100, ge=1, le=500)):
+    """获取 ETF 数据池"""
+    try:
+        df = _etf_pool.fetch_top_etfs(n=n)
+        items = df.to_dict(orient="records")
+        # Convert NaN/inf to None for JSON serialization
+        import math
+        for item in items:
+            for k, v in item.items():
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    item[k] = None
+                elif hasattr(v, 'item'):  # numpy scalar
+                    item[k] = v.item() if not math.isnan(v.item()) else None
+        return {
+            "items": items,
+            "total": len(items),
+            "generated_at": datetime.now().isoformat(),
+        }
+    except Exception as e:
+        logger.error(f"ETF pool endpoint failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/stock", summary="获取个股数据池")
+async def get_stock_pool(
+    etf_codes: Optional[str] = Query(None, description="ETF代码列表(逗号分隔)"),
+    min_repeat: int = Query(3, ge=1, description="最小出现次数"),
+):
+    """获取个股数据池"""
+    try:
+        if etf_codes:
+            codes = [c.strip() for c in etf_codes.split(",") if c.strip()]
+        else:
+            # Default: use a set of popular industry ETFs
+            codes = [
+                "510300", "510500", "510050", "512100", "512010",
+                "512800", "515030", "515050", "512690", "512400",
+                "159915", "512760", "515790", "159928", "512200",
+                "512660", "515180", "515700", "159941", "512170",
+            ]
+        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes)
+        items = df.to_dict(orient="records")
+        # Convert NaN/inf to None for JSON serialization
+        import math
+        for item in items:
+            for k, v in item.items():
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    item[k] = None
+                elif hasattr(v, 'item'):  # numpy scalar
+                    item[k] = v.item() if not math.isnan(v.item()) else None
+        return {
+            "items": items,
+            "total": len(items),
+            "generated_at": datetime.now().isoformat(),
+        }
+    except Exception as e:
+        logger.error(f"Stock pool endpoint failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/export/etf", summary="导出 ETF 数据池 Excel")
+async def export_etf_pool(n: int = Query(100, ge=1, le=500)):
+    """导出 ETF 数据池 Excel"""
+    try:
+        df = _etf_pool.fetch_top_etfs(n=n)
+        date_str = datetime.now().strftime("%Y-%m-%d")
+        filename = f"{date_str}ETF.xlsx"
+        result = _exporter.export_etf_pool(df, filename)
+        if result is None:
+            raise HTTPException(status_code=500, detail="Export failed")
+        return {"file_path": str(result), "filename": filename}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"ETF export endpoint failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/export/stock", summary="导出个股数据池 Excel")
+async def export_stock_pool(
+    etf_codes: Optional[str] = Query(None, description="ETF代码列表(逗号分隔)"),
+):
+    """导出个股数据池 Excel"""
+    try:
+        if etf_codes:
+            codes = [c.strip() for c in etf_codes.split(",") if c.strip()]
+        else:
+            codes = [
+                "510300", "510500", "510050", "512100", "512010",
+                "512800", "515030", "515050", "512690", "512400",
+                "159915", "512760", "515790", "159928", "512200",
+                "512660", "515180", "515700", "159941", "512170",
+            ]
+        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes)
+        date_str = datetime.now().strftime("%Y-%m-%d")
+        filename = f"{date_str}Stocks.xlsx"
+        result = _exporter.export_stock_pool(df, filename)
+        if result is None:
+            raise HTTPException(status_code=500, detail="Export failed")
+        return {"file_path": str(result), "filename": filename}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Stock export endpoint failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/export/download/{filename}", summary="下载导出的 Excel 文件")
+async def download_export(filename: str):
+    """下载导出的 Excel 文件"""
+    filepath = _config.export_dir / filename
+    if not filepath.exists():
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(filepath, filename=filename)
