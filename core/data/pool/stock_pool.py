@@ -266,6 +266,14 @@ class StockPool:
         # Add fetch timestamp
         stock_counts["fetch_time"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+        # Rename columns to match API contract
+        stock_counts = stock_counts.rename(columns={
+            "stock_code": "code",
+            "stock_name": "name",
+            "count": "repeat_count",
+            "amount": "volume_amount",
+        })
+
         # Update cache
         self._cache = stock_counts
         self._cache_time = time.time()
