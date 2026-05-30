@@ -51,4 +51,108 @@ export const poolApi = {
     api.get<{ file_path: string }>('/pool/export/stock'),
 };
 
+export interface ScoringResult {
+  type: string;
+  total: number;
+  items: any[];
+  industry_distribution: Record<string, number>;
+  industry_avg_change: Record<string, number>;
+  generated_at: string;
+}
+
+export interface IndustryData {
+  industry: string;
+  count: number;
+  avg_change: number;
+  total_volume: number;
+}
+
+export interface StockAnalysisResult {
+  code: string;
+  name: string;
+  quote: {
+    current_price: number;
+    change_pct: number;
+    pe_ttm: number;
+    pb: number;
+    industry: string;
+  };
+  buffett: {
+    signal: string;
+    confidence: number;
+    reasoning: string;
+  };
+  munger: {
+    signal: string;
+    confidence: number;
+    reasoning: string;
+  };
+  recommendation: string;
+  score: number;
+}
+
+export interface BacktestCompareResult {
+  code: string;
+  start_date: string;
+  end_date: string;
+  data_points: number;
+  strategies: {
+    strategy: string;
+    annual_return: number;
+    max_drawdown: number;
+    sharpe_ratio: number;
+    sortino_ratio: number;
+    calmar_ratio: number;
+    win_rate: number;
+    total_trades: number;
+  }[];
+  curves: Record<string, number[]>;
+}
+
+export interface HistoryRecord {
+  filename: string;
+  saved_at: string;
+  label: string;
+  module_name: string;
+  filepath: string;
+}
+
+// Scoring API
+export const scoringApi = {
+  getPool: (type: 'etf' | 'stock' = 'etf', n = 100, minRepeat = 3) =>
+    api.get<ScoringResult>('/scoring/pool', { params: { type, n, min_repeat: minRepeat } }),
+
+  getIndustry: (type: 'etf' | 'stock' = 'etf') =>
+    api.get<{ type: string; industries: IndustryData[] }>('/scoring/industry', { params: { type } }),
+};
+
+// Analysis API
+export const analysisApi = {
+  analyzeStock: (code: string) =>
+    api.post<StockAnalysisResult>('/analysis/stock', null, { params: { code } }),
+};
+
+// Backtest API
+export const backtestApi = {
+  compare: (code: string, startDate?: string, endDate?: string) =>
+    api.post<BacktestCompareResult>('/backtest/compare', null, {
+      params: { code, start_date: startDate, end_date: endDate },
+    }),
+};
+
+// History API
+export const historyApi = {
+  list: (module: string, limit = 50) =>
+    api.get<{ module: string; records: HistoryRecord[] }>(`/history/${module}`, { params: { limit } }),
+
+  get: (module: string, filename: string) =>
+    api.get(`/history/${module}/${filename}`),
+
+  save: (module: string, label: string, data: any) =>
+    api.post('/history/save', data, { params: { module, label } }),
+
+  delete: (module: string, filename: string) =>
+    api.delete(`/history/${module}/${filename}`),
+};
+
 export default api;
