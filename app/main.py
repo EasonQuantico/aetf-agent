@@ -12,6 +12,7 @@ from app.api.analysis import router as analysis_router
 from app.api.backtest import router as backtest_router
 from app.api.report import router as report_router
 from app.api.pool import router as pool_router
+from app.api.scoring import router as scoring_router
 
 # 创建 FastAPI 应用
 app = FastAPI(
@@ -48,6 +49,7 @@ app.include_router(analysis_router, prefix="/api/v1")
 app.include_router(backtest_router, prefix="/api/v1")
 app.include_router(report_router, prefix="/api/v1")
 app.include_router(pool_router, prefix="/api/v1")
+app.include_router(scoring_router, prefix="/api/v1")
 
 
 @app.get("/", tags=["健康检查"])
