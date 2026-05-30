@@ -73,16 +73,30 @@ export default function Pool() {
 
   const handleForceRefresh = async () => {
     setRefreshing(true);
+    let etfOk = false;
+    let stockOk = false;
     try {
-      const [etfRes, stockRes] = await Promise.all([
-        poolApi.getETFPool(etfCount, true),
-        poolApi.getStockPool(stockMinRepeat, true),
-      ]);
-      setEtfData(etfRes.data.items);
-      setStockData(stockRes.data.items);
-      message.success('数据刷新成功');
-    } catch {
-      message.error('数据刷新失败');
+      // Refresh ETF pool first (fast)
+      try {
+        const etfRes = await poolApi.getETFPool(etfCount, true);
+        setEtfData(etfRes.data.items);
+        etfOk = true;
+      } catch {
+        message.warning('ETF 数据池刷新失败');
+      }
+      // Then refresh stock pool (slow, may timeout)
+      try {
+        const stockRes = await poolApi.getStockPool(stockMinRepeat, true);
+        setStockData(stockRes.data.items);
+        stockOk = true;
+      } catch {
+        message.warning('个股数据池刷新失败（可能超时）');
+      }
+      if (etfOk && stockOk) {
+        message.success('数据刷新成功');
+      } else if (etfOk || stockOk) {
+        message.info('部分数据刷新成功');
+      }
     } finally {
       setRefreshing(false);
     }
