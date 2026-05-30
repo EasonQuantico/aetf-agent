@@ -31,8 +31,7 @@ async def score_pool(
 
         if type == "etf":
             pool = ETFPool(config, limiter)
-            df = pool.fetch_top_etfs(etf_codes=[], force_refresh=False)
-            df = df.head(n)
+            df = pool.fetch_top_etfs(n=n, force_refresh=False)
             items = df.to_dict(orient="records")
         elif type == "stock":
             pool = StockPool(config, limiter)
@@ -90,7 +89,7 @@ async def industry_analysis(
 
         if type == "etf":
             pool = ETFPool(config, limiter)
-            df = pool.fetch_top_etfs(etf_codes=[], force_refresh=False)
+            df = pool.fetch_top_etfs(n=100, force_refresh=False)
         else:
             pool = StockPool(config, limiter)
             df = pool.extract_stocks_from_etfs(etf_codes=[], force_refresh=False)
