@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, HTTPException
 from fastapi.responses import FileResponse
 from typing import Optional, List
 import os
+import asyncio
 from datetime import datetime
 from loguru import logger
 
@@ -35,7 +36,8 @@ async def get_etf_pool(
 ):
     """获取 ETF 数据池"""
     try:
-        df = _etf_pool.fetch_top_etfs(n=n, force_refresh=force_refresh)
+        # Run synchronous pool fetch in thread pool to avoid blocking event loop
+        df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=force_refresh)
         # Ensure we return at most n items (cache may hold more)
         if len(df) > n:
             df = df.head(n)
@@ -78,7 +80,10 @@ async def get_stock_pool(
             ]
         # Override config stock_min_repeat with the request parameter
         _stock_pool.config.stock_min_repeat = min_repeat
-        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes, force_refresh=force_refresh)
+        # Run synchronous stock pool in thread pool to avoid blocking event loop
+        df = await asyncio.to_thread(
+            _stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=force_refresh
+        )
         items = df.to_dict(orient="records")
         # Convert NaN/inf to None for JSON serialization
         import math
@@ -102,7 +107,7 @@ async def get_stock_pool(
 async def export_etf_pool(n: int = Query(100, ge=1, le=500)):
     """导出 ETF 数据池 Excel"""
     try:
-        df = _etf_pool.fetch_top_etfs(n=n)
+        df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n)
         date_str = datetime.now().strftime("%Y-%m-%d")
         filename = f"{date_str}ETF.xlsx"
         result = _exporter.export_etf_pool(df, filename)
@@ -131,7 +136,7 @@ async def export_stock_pool(
                 "159915", "512760", "515790", "159928", "512200",
                 "512660", "515180", "515700", "159941", "512170",
             ]
-        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes)
+        df = await asyncio.to_thread(_stock_pool.extract_stocks_from_etfs, etf_codes=codes)
         date_str = datetime.now().strftime("%Y-%m-%d")
         filename = f"{date_str}Stocks.xlsx"
         result = _exporter.export_stock_pool(df, filename)
