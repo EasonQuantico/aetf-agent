@@ -18,9 +18,12 @@ _HISTORY_ROOT = Path(__file__).resolve().parent.parent.parent / "exports" / "his
 
 # 支持的模块
 MODULES = {
-    "hot_stocks": "热门选股",
-    "score_table": "评分汇总",
-    "backtest": "回测报告",
+    "hot_stocks": {"name": "热门选股", "description": "热门选股分析"},
+    "score_table": {"name": "评分汇总", "description": "评分汇总结果"},
+    "backtest": {"name": "回测报告", "description": "策略回测报告"},
+    "stock_analysis": {"name": "个股分析", "description": "个股深度分析报告"},
+    "etf_pool": {"name": "ETF数据池", "description": "每日ETF数据池"},
+    "stock_pool": {"name": "个股数据池", "description": "每日个股数据池"},
 }
 
 
@@ -52,7 +55,7 @@ class HistoryManager:
         # 包装元数据
         record = {
             "module": self.module,
-            "module_name": MODULES[self.module],
+            "module_name": MODULES[self.module]["name"],
             "saved_at": datetime.now().isoformat(),
             "label": label,
             "data": _serialize_data(data),
@@ -110,7 +113,7 @@ class HistoryManager:
                     "filename": filepath.name,
                     "saved_at": record.get("saved_at", ""),
                     "label": record.get("label", ""),
-                    "module_name": record.get("module_name", MODULES[self.module]),
+                    "module_name": record.get("module_name", MODULES[self.module]["name"]),
                     "filepath": str(filepath),
                 })
             except Exception:
@@ -219,9 +222,9 @@ def list_all_records(limit_per_module: int = 20) -> dict[str, list[dict]]:
         {module_name: [records]}
     """
     all_records = {}
-    for module, name in MODULES.items():
+    for module, info in MODULES.items():
         mgr = HistoryManager(module)
         records = mgr.list_records(limit=limit_per_module)
         if records:
-            all_records[name] = records
+            all_records[info["name"]] = records
     return all_records
