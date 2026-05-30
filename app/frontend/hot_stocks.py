@@ -360,6 +360,9 @@ def _run_analysis(provider, scope, sectors, sub_sectors, etf_top_n, stock_top_n,
             st.warning("未找到符合条件的ETF")
             return
 
+    # 显示筛选结果
+    st.success(f"Step 2/4 完成: 已筛选 {len(selected_etfs)} 只ETF，开始穿透持仓...")
+
     # ===== Step 3: 穿透持仓 (并行 + 超时) =====
     stock_freq = Counter()
     stock_from_etf = defaultdict(list)
@@ -412,7 +415,7 @@ def _run_analysis(provider, scope, sectors, sub_sectors, etf_top_n, stock_top_n,
                         if scode not in stock_basic:
                             stock_basic[scode] = {"stock_code": scode, "stock_name": sname, "from_etfs": []}
                     status_text.markdown(
-                        f"<small style='color:#8a8a9a;'>✅ {etf_name} ({completed}/{total_etfs}) | "
+                        f"<small style='color:#8a8a9a;'>📊 Step 3/4: {etf_name} ({completed}/{total_etfs}) | "
                         f"成功 {holdings_ok} | 已发现 {len(stock_freq)} 只个股 | "
                         f"耗时 {elapsed:.0f}s | 预计剩余 {eta:.0f}s</small>",
                         unsafe_allow_html=True
@@ -420,7 +423,7 @@ def _run_analysis(provider, scope, sectors, sub_sectors, etf_top_n, stock_top_n,
                 else:
                     holdings_fail += 1
                     status_text.markdown(
-                        f"<small style='color:#d4a017;'>⚠️ {etf_name} 持仓获取失败 ({completed}/{total_etfs}) | "
+                        f"<small style='color:#d4a017;'>⚠️ Step 3/4: {etf_name} 持仓获取失败 ({completed}/{total_etfs}) | "
                         f"成功 {holdings_ok} 失败 {holdings_fail} | "
                         f"耗时 {elapsed:.0f}s | 剩余 {eta:.0f}s</small>",
                         unsafe_allow_html=True
@@ -491,6 +494,14 @@ def _run_analysis(provider, scope, sectors, sub_sectors, etf_top_n, stock_top_n,
     completed2 = 0
     t1 = _time.time()
 
+    # 预加载批量资金流向数据（避免并行时重复调用）
+    st.info(f"Step 4/4: 正在获取 {total_stocks} 只个股数据...")
+    with st.spinner("预加载资金流向数据（首次约15秒）..."):
+        try:
+            provider.get_stock_fund_flow_summary("600036")  # 触发批量数据加载
+        except Exception:
+            pass
+
     def _fetch_one_stock(scode):
         """单个股票数据获取(线程内执行)"""
         item = {
@@ -554,7 +565,7 @@ def _run_analysis(provider, scope, sectors, sub_sectors, etf_top_n, stock_top_n,
                 scode = item["stock_code"]
                 sname = item.get("stock_name", "")[:6]
                 status_text2.markdown(
-                    f"<small style='color:#8a8a9a;'>📊 {sname}({scode}) | "
+                    f"<small style='color:#8a8a9a;'>📊 Step 4/4: {sname}({scode}) | "
                     f"收益{'✓' if item.get('return_30d') is not None else '—'} | "
                     f"资金{'✓' if item.get('main_net_inflow') is not None else '—'} | "
                     f"({completed2}/{total_stocks}) 有效{data_ok} 缺失{data_fail} | "

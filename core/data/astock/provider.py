@@ -12,6 +12,7 @@ import numpy as np
 from typing import Optional
 from datetime import datetime, timedelta
 from loguru import logger
+import concurrent.futures
 
 # ========== 修复: 强制 IPv4 ==========
 # 东方财富 CDN 的 IPv6 端点返回空响应（RemoteDisconnected），
@@ -164,21 +165,32 @@ class AStockDataProvider:
 
     # ==================== 行情层 ====================
 
-    @staticmethod
-    def _call_with_timeout(fn, *args, _timeout=25, **kwargs):
-        """带超时的同步调用（兼容 Windows/Linux）
+    # 共享线程池（避免每次调用创建/销毁线程）
+    _executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="akshare")
+
+    @classmethod
+    def _call_with_timeout(cls, fn, *args, _timeout=25, **kwargs):
+        """带超时的同步调用（共享线程池，兼容 Windows/Linux）
         
         _timeout: 超时秒数（下划线前缀避免与 fn 参数冲突）
         """
-        import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(fn, *args, **kwargs)
-            try:
-                return future.result(timeout=_timeout)
-            except concurrent.futures.TimeoutError:
-                logger.warning(f"{getattr(fn, '__name__', str(fn))} 超时({_timeout}s)，取消执行")
-                future.cancel()
-                return None
+        future = cls._executor.submit(fn, *args, **kwargs)
+        try:
+            return future.result(timeout=_timeout)
+        except concurrent.futures.TimeoutError:
+            logger.warning(f"{getattr(fn, '__name__', str(fn))} 超时({_timeout}s)")
+            return None
+
+    def _get_prefetch_store(self):
+        """延迟获取预加载存储实例"""
+        try:
+            from core.data.prefetch.store import get_prefetch_store
+            store = get_prefetch_store()
+            if store.get_all_keys():
+                return store
+        except Exception:
+            pass
+        return None
 
     def get_etf_spot(self) -> pd.DataFrame:
         """获取 ETF 实时行情快照
@@ -186,6 +198,14 @@ class AStockDataProvider:
         优先级：新浪 → 东财 → 返回空DataFrame（标注数据不可用）
         """
         # 尝试1: 新浪数据源
+        # 预加载缓存优先
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            cached = _store.get("etf_spot")
+            if cached is not None and not cached.empty:
+                logger.debug("ETF行情: 从预加载缓存返回")
+                return cached
+
         try:
             result = self._call_with_timeout(
                 ak.fund_etf_category_sina, symbol="ETF基金", _timeout=25
@@ -266,6 +286,14 @@ class AStockDataProvider:
 
         优先级：东财 → 新浪 → 返回空DataFrame（标注数据不可用）
         """
+        # 预加载缓存优先
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            cached = _store.get(f"etf_hist_{_clean_code(code)}")
+            if cached is not None and not cached.empty:
+                logger.debug(f"ETF K线: 从预加载缓存返回 {code}")
+                return cached
+
         code = _clean_code(code)
 
         if not start_date:
@@ -316,6 +344,50 @@ class AStockDataProvider:
         logger.error(f"ETF {code} 历史K线数据获取失败：所有数据源（东财、新浪）均不可用")
         return pd.DataFrame()
 
+    def get_stock_hist(
+        self,
+        code: str,
+        period: str = "daily",
+        start_date: str = "",
+        end_date: str = "",
+        adjust: str = "qfq",
+    ) -> pd.DataFrame:
+        """获取个股历史K线
+
+        使用东财数据源获取A股历史K线数据
+        """
+        code = _clean_code(code)
+
+        if not start_date:
+            start_date = (datetime.now() - timedelta(days=365)).strftime("%Y%m%d")
+        if not end_date:
+            end_date = datetime.now().strftime("%Y%m%d")
+
+        # 尝试: 东财 K 线
+        try:
+            result = self._call_with_timeout(
+                ak.stock_zh_a_hist,
+                symbol=code, period=period,
+                start_date=start_date, end_date=end_date,
+                adjust=adjust, _timeout=20,
+            )
+            if result is not None and not result.empty:
+                col_map = {
+                    "日期": "date", "开盘": "open", "收盘": "close",
+                    "最高": "high", "最低": "low", "成交量": "volume",
+                    "成交额": "amount", "振幅": "amplitude",
+                    "涨跌幅": "change_pct", "涨跌额": "change_amt",
+                    "换手率": "turn_over_rate",
+                }
+                df = result.rename(columns=col_map)
+                logger.info(f"个股 {code} 历史K线获取成功: {len(df)} 条")
+                return df
+        except Exception as e:
+            logger.debug(f"东财个股K线获取失败 {code}: {e}")
+
+        logger.error(f"个股 {code} 历史K线数据获取失败")
+        return pd.DataFrame()
+
     def _generate_mock_hist(self, code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """生成模拟历史K线数据（已废弃，保留方法签名兼容性）
         
@@ -334,6 +406,28 @@ class AStockDataProvider:
         - 港股（5位代码，如 01810、00700）
         - 股票名称（如"招商银行"、"中芯国际"）
         """
+        # 预加载缓存优先（从全量行情中过滤单只）
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            for _pk in ("stock_quotes", "etf_spot"):
+                _cached = _store.get(_pk)
+                if _cached is not None and not _cached.empty:
+                    _code_col = None
+                    for _c in ("code", "代码", "基金代码"):
+                        if _c in _cached.columns:
+                            _code_col = _c
+                            break
+                    if _code_col:
+                        _clean = str(code).strip()
+                        if _clean.startswith(("sz", "sh", "SZ", "SH")):
+                            _clean = _clean[2:]
+                        _clean = _clean.zfill(6)
+                        _match = _cached[_cached[_code_col].astype(str).str.strip().str.zfill(6) == _clean]
+                        if not _match.empty:
+                            r = _match.iloc[0]
+                            logger.debug(f"个股行情: 从预加载缓存返回 {_clean}")
+                            return self._build_quote_dict(r)
+
         code_raw = code.strip()
         # 去掉市场前缀
         clean = code_raw
@@ -369,7 +463,7 @@ class AStockDataProvider:
             if result:
                 return result
         except Exception as e:
-            logger.debug(f"腾讯API获取失败 {code}: {e}")
+            logger.warning(f"腾讯API获取失败 {code}: {e}")
 
         # 方案2: 新浪数据源（akshare stock_zh_a_spot，可能被封）
         try:
@@ -383,7 +477,7 @@ class AStockDataProvider:
                     logger.info(f"新浪数据源获取成功 {code}")
                     return self._build_quote_dict(r)
         except Exception as e:
-            logger.debug(f"新浪数据源获取失败 {code}: {e}")
+            logger.warning(f"新浪数据源获取失败 {code}: {e}")
 
         # 方案3: 东财直连 API（批量获取后过滤）
         try:
@@ -627,8 +721,84 @@ class AStockDataProvider:
 
     # ==================== 信号层 ====================
 
+
+    def _merge_batch_from_cache(self, codes, quotes_df, flow_df=None):
+        """从预加载缓存合并批量行情 + 资金流向"""
+        import pandas as _pd
+        result_rows = []
+        codes_set = set(str(c).strip().zfill(6) for c in codes)
+
+        # 确定行情代码列
+        q_code_col = None
+        for c in ("代码", "code"):
+            if c in quotes_df.columns:
+                q_code_col = c
+                break
+        if q_code_col is None:
+            return None
+
+        quotes_df = quotes_df.copy()
+        quotes_df["_clean_code"] = quotes_df[q_code_col].astype(str).str.strip().str.zfill(6)
+        matched = quotes_df[quotes_df["_clean_code"].isin(codes_set)]
+
+        for _, r in matched.iterrows():
+            c = str(r["_clean_code"])
+            price = _pd.to_numeric(r.get("最新价", r.get("current_price")), errors="coerce")
+            chg = _pd.to_numeric(r.get("涨跌幅", r.get("change_pct")), errors="coerce")
+            pe = _pd.to_numeric(r.get("市盈率-动态", r.get("pe_ttm")), errors="coerce")
+            pb = _pd.to_numeric(r.get("市净率", r.get("pb")), errors="coerce")
+            tr = _pd.to_numeric(r.get("换手率", r.get("turn_over_rate")), errors="coerce")
+            amt = _pd.to_numeric(r.get("成交额", r.get("amount")), errors="coerce")
+            row = {
+                "code": c,
+                "name": str(r.get("名称", r.get("name", ""))),
+                "price": float(price) if _pd.notna(price) else None,
+                "change_pct": float(chg) if _pd.notna(chg) else None,
+                "turnover_rate": float(tr) if _pd.notna(tr) else None,
+                "amount": float(amt) if _pd.notna(amt) else None,
+                "pe_ttm": float(pe) if _pd.notna(pe) else None,
+                "pb": float(pb) if _pd.notna(pb) else None,
+                "main_net": None,
+                "inflow": None,
+                "outflow": None,
+            }
+            result_rows.append(row)
+
+        # 合并资金流向
+        if flow_df is not None and not flow_df.empty and result_rows:
+            f_code_col = None
+            for c in ("股票代码", "代码", "code"):
+                if c in flow_df.columns:
+                    f_code_col = c
+                    break
+            if f_code_col:
+                fdf = flow_df.copy()
+                fdf["_fc"] = fdf[f_code_col].astype(str).str.strip().str.zfill(6)
+                flow_map = {}
+                for _, fr in fdf[fdf["_fc"].isin(codes_set)].iterrows():
+                    fc = str(fr["_fc"])
+                    flow_map[fc] = fr
+                for row in result_rows:
+                    fr = flow_map.get(row["code"])
+                    if fr is not None:
+                        row["main_net"] = self._parse_money(fr.get("净额", fr.get("主力净流入-净额", 0)))
+                        row["inflow"] = self._parse_money(fr.get("流入资金", 0))
+                        row["outflow"] = self._parse_money(fr.get("流出资金", 0))
+
+        if not result_rows:
+            return None
+        return _pd.DataFrame(result_rows)
+
     def get_northbound_flow(self) -> pd.DataFrame:
         """获取北向资金流向"""
+        # 预加载缓存优先
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            cached = _store.get("northbound_flow")
+            if cached is not None and not cached.empty:
+                logger.debug("北向资金: 从预加载缓存返回")
+                return cached
+
         try:
             df = ak.stock_hsgt_north_net_flow_in_em()
             return df
@@ -638,6 +808,14 @@ class AStockDataProvider:
 
     def get_sector_fund_flow(self) -> pd.DataFrame:
         """获取行业板块资金流向"""
+        # 预加载缓存优先
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            cached = _store.get("sector_fund_flow")
+            if cached is not None and not cached.empty:
+                logger.debug("板块资金: 从预加载缓存返回")
+                return cached
+
         try:
             df = ak.stock_sector_fund_flow_rank(indicator="今日")
             return df
@@ -647,6 +825,14 @@ class AStockDataProvider:
 
     def get_concept_sectors(self) -> pd.DataFrame:
         """获取概念板块列表"""
+        # 预加载缓存优先
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            cached = _store.get("concept_sectors")
+            if cached is not None and not cached.empty:
+                logger.debug("概念板块: 从预加载缓存返回")
+                return cached
+
         try:
             df = ak.stock_board_concept_name_em()
             return df
@@ -656,6 +842,14 @@ class AStockDataProvider:
 
     def get_industry_sectors(self) -> pd.DataFrame:
         """获取行业板块列表"""
+        # 预加载缓存优先
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            cached = _store.get("industry_sectors")
+            if cached is not None and not cached.empty:
+                logger.debug("行业板块: 从预加载缓存返回")
+                return cached
+
         try:
             df = ak.stock_board_industry_name_em()
             return df
@@ -733,6 +927,14 @@ class AStockDataProvider:
 
     def get_cailian_news(self) -> pd.DataFrame:
         """获取财联社全球电报"""
+        # 预加载缓存优先
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            cached = _store.get("cailian_news")
+            if cached is not None and not cached.empty:
+                logger.debug("财联社新闻: 从预加载缓存返回")
+                return cached
+
         try:
             result = self._call_with_timeout(ak.stock_info_global_cls, _timeout=15)
             if result is None:
@@ -1328,6 +1530,18 @@ class AStockDataProvider:
         """
         if not codes:
             return pd.DataFrame()
+
+        # 预加载缓存优先（合并行情+资金流向）
+        _store = self._get_prefetch_store()
+        if _store is not None:
+            _quotes = _store.get("stock_quotes")
+            _flow = _store.get("stock_fund_flow")
+            if _quotes is not None and not _quotes.empty:
+                _result = self._merge_batch_from_cache(codes, _quotes, _flow)
+                if _result is not None and not _result.empty:
+                    logger.debug(f"批量行情: 从预加载缓存返回 {len(_result)}/{len(codes)} 只")
+                    return _result
+
 
         # 分离 A 股代码（6位）和港股代码（5位）
         a_codes = set()

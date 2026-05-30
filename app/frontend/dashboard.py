@@ -23,7 +23,7 @@ st.set_page_config(
 )
 
 # ============================================================
-# Editorial 杂志风格 · 全局 CSS
+# Editorial 杂志风格 · 全局 CSS (优化版)
 # ============================================================
 st.markdown("""
 <style>
@@ -37,25 +37,29 @@ st.markdown("""
     --bg-card: #ffffff;
     --border: #e8e5df;
     --border-light: #f0ede8;
-    --text-primary: #2d3142;
-    --text-secondary: #555770;
+    --text-primary: #1a1a2e;
+    --text-secondary: #4a4a5a;
     --text-muted: #8a8a9a;
     --text-caption: #a5a5b5;
     --accent: #c0392b;
     --accent-dark: #96281b;
     --accent-light: #e74c3c;
-    --success: #27ae60;
-    --success-dark: #1e8449;
-    --warning: #d4a017;
-    --danger: #c0392b;
+    --up: #c0392b;       /* A股: 红涨 */
+    --up-bg: rgba(192,57,43,0.08);
+    --down: #27ae60;     /* A股: 绿跌 */
+    --down-bg: rgba(39,174,96,0.08);
+    --neutral: #d4a017;
+    --neutral-bg: rgba(212,160,23,0.08);
     --info: #2c3e50;
     --serif: 'Noto Serif SC', 'Georgia', 'Times New Roman', serif;
     --sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     --mono: 'JetBrains Mono', 'Fira Code', monospace;
-    --radius: 2px;
-    --radius-sm: 2px;
+    --radius: 4px;
+    --radius-lg: 8px;
     --shadow-subtle: 0 1px 3px rgba(0,0,0,0.04);
-    --shadow-card: 0 1px 4px rgba(0,0,0,0.06);
+    --shadow-card: 0 2px 8px rgba(0,0,0,0.06);
+    --shadow-hover: 0 4px 16px rgba(0,0,0,0.1);
+    --transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* ===== 2. 全局背景和文字 ===== */
@@ -130,11 +134,14 @@ h3 {
     border-radius: var(--radius);
     padding: 24px 28px;
     margin: 12px 0;
-    transition: border-color 0.2s ease;
+    transition: var(--transition);
     position: relative;
+    box-shadow: var(--shadow-subtle);
 }
 .editorial-card:hover {
     border-color: var(--text-muted);
+    box-shadow: var(--shadow-card);
+    transform: translateY(-1px);
 }
 .editorial-card-accent {
     border-left: 4px solid var(--accent);
@@ -149,6 +156,7 @@ h3 {
     font-size: 1.05rem;
     line-height: 1.7;
     color: var(--text-secondary);
+    border-radius: 0 var(--radius) var(--radius) 0;
 }
 
 .editorial-quote {
@@ -191,7 +199,6 @@ h3 {
 }
 [data-testid="stMetricDelta"] {
     font-family: var(--mono) !important;
-    color: var(--text-primary) !important;
 }
 [data-testid="stMetricDelta"] > div {
     color: var(--text-primary) !important;
@@ -200,26 +207,30 @@ h3 {
 /* ===== 6. 评分徽章 ===== */
 .score-badge {
     display: inline-block;
-    padding: 3px 12px;
-    border-radius: 2px;
+    padding: 4px 14px;
+    border-radius: var(--radius);
     font-family: var(--mono);
     font-size: 0.75rem;
     font-weight: 600;
     letter-spacing: 0.05em;
+    transition: var(--transition);
+}
+.score-badge:hover {
+    transform: scale(1.05);
 }
 .score-badge-high {
-    background: rgba(39,174,96,0.1);
-    color: var(--success-dark);
+    background: var(--down-bg);
+    color: var(--down);
     border: 1px solid rgba(39,174,96,0.3);
 }
 .score-badge-mid {
-    background: rgba(212,160,23,0.1);
+    background: var(--neutral-bg);
     color: #8b6914;
     border: 1px solid rgba(212,160,23,0.3);
 }
 .score-badge-low {
-    background: rgba(192,57,43,0.1);
-    color: var(--danger);
+    background: var(--up-bg);
+    color: var(--up);
     border: 1px solid rgba(192,57,43,0.3);
 }
 
@@ -252,24 +263,28 @@ h3 {
 /* ===== 8. 标签 ===== */
 .tag {
     display: inline-block;
-    padding: 2px 10px;
-    border-radius: 2px;
+    padding: 3px 12px;
+    border-radius: var(--radius);
     font-family: var(--sans);
     font-size: 0.65rem;
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     margin: 0 4px;
+    transition: var(--transition);
+}
+.tag:hover {
+    transform: translateY(-1px);
 }
 .tag-buy {
-    background: rgba(39,174,96,0.1);
-    color: var(--success-dark);
-    border: 1px solid rgba(39,174,96,0.25);
+    background: var(--up-bg);
+    color: var(--up);
+    border: 1px solid rgba(192,57,43,0.25);
 }
 .tag-sell {
-    background: rgba(192,57,43,0.1);
-    color: var(--danger);
-    border: 1px solid rgba(192,57,43,0.25);
+    background: var(--down-bg);
+    color: var(--down);
+    border: 1px solid rgba(39,174,96,0.25);
 }
 .tag-hold {
     background: rgba(74,74,90,0.08);
@@ -301,12 +316,18 @@ h3 {
     border: 1px solid var(--text-primary) !important;
     background: var(--text-primary) !important;
     color: var(--bg) !important;
-    padding: 8px 24px !important;
-    transition: all 0.2s ease !important;
+    padding: 10px 28px !important;
+    transition: var(--transition) !important;
+    box-shadow: var(--shadow-subtle) !important;
 }
 .stButton > button:hover {
-    background: var(--bg) !important;
-    color: var(--text-primary) !important;
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+    box-shadow: var(--shadow-card) !important;
+    transform: translateY(-1px) !important;
+}
+.stButton > button:active {
+    transform: translateY(0) !important;
 }
 .stButton > button[kind="secondary"],
 .stButton > button[data-testid="stBaseButton-secondary"] {
@@ -317,6 +338,7 @@ h3 {
 .stButton > button[kind="secondary"]:hover,
 .stButton > button[data-testid="stBaseButton-secondary"]:hover {
     border-color: var(--text-primary) !important;
+    background: var(--bg-alt) !important;
 }
 
 /* ===== 11. 输入框 ===== */
@@ -326,10 +348,11 @@ h3 {
     border-radius: var(--radius) !important;
     border: 1px solid var(--border) !important;
     background: var(--bg-card) !important;
+    transition: var(--transition) !important;
 }
 .stTextInput > div > div > input:focus {
-    border-color: var(--text-primary) !important;
-    box-shadow: none !important;
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px rgba(192,57,43,0.1) !important;
 }
 
 /* ===== 12. Tabs ===== */
@@ -347,10 +370,15 @@ h3 {
     padding: 12px 20px !important;
     border-bottom: 2px solid transparent !important;
     margin-bottom: -2px;
+    transition: var(--transition) !important;
+}
+.stTabs [data-baseweb="tab"]:hover {
+    color: var(--text-secondary) !important;
+    background: var(--bg-alt) !important;
 }
 .stTabs [aria-selected="true"] {
-    color: var(--text-primary) !important;
-    border-bottom-color: var(--text-primary) !important;
+    color: var(--accent) !important;
+    border-bottom-color: var(--accent) !important;
 }
 
 /* ===== 13. Expander ===== */
@@ -378,22 +406,23 @@ hr {
     gap: 0;
 }
 .stRadio > div > label {
-    padding: 8px 16px !important;
+    padding: 10px 16px !important;
     border-radius: 0 !important;
     border-left: 3px solid transparent !important;
     font-family: var(--sans) !important;
     font-size: 0.82rem !important;
     font-weight: 500 !important;
-    transition: all 0.15s ease;
+    transition: var(--transition);
 }
 .stRadio > div > label:hover {
     background: var(--bg-alt) !important;
     border-left-color: var(--border) !important;
 }
 .stRadio > div > label[data-checked="true"] {
-    background: var(--bg-alt) !important;
+    background: linear-gradient(90deg, rgba(192,57,43,0.05) 0%, transparent 100%) !important;
     border-left-color: var(--accent) !important;
     font-weight: 600 !important;
+    color: var(--accent) !important;
 }
 
 /* ===== 16. 通用文字强制覆盖 ===== */
@@ -403,11 +432,13 @@ p, span, div:not(.stPlotlyChart *):not(svg *):not(.stButton *):not(.stDownloadBu
 code, pre {
     color: var(--text-secondary);
     background: var(--bg-alt);
+    border-radius: var(--radius);
 }
 a {
     color: var(--accent) !important;
     text-decoration: none;
     border-bottom: 1px solid rgba(192,57,43,0.3);
+    transition: var(--transition);
 }
 a:hover {
     color: var(--accent-dark) !important;
@@ -430,6 +461,8 @@ p {
     background: var(--bg-card) !important;
     border: 1px solid var(--border) !important;
     color: var(--text-primary) !important;
+    border-radius: var(--radius) !important;
+    box-shadow: var(--shadow-card) !important;
 }
 [data-baseweb="popover"] * {
     color: var(--text-primary) !important;
@@ -452,7 +485,7 @@ p {
     background: var(--bg-alt) !important;
     color: var(--text-primary) !important;
     border: 1px solid var(--border) !important;
-    border-radius: 2px !important;
+    border-radius: var(--radius) !important;
 }
 
 /* ===== 20. Number input ===== */
@@ -474,16 +507,16 @@ p {
     font-size: 0.85rem !important;
 }
 .stSuccess {
-    border-left: 4px solid var(--success) !important;
-    background: rgba(39,174,96,0.06) !important;
+    border-left: 4px solid var(--down) !important;
+    background: var(--down-bg) !important;
 }
 .stWarning {
-    border-left: 4px solid var(--warning) !important;
-    background: rgba(212,160,23,0.06) !important;
+    border-left: 4px solid var(--neutral) !important;
+    background: var(--neutral-bg) !important;
 }
 .stError {
-    border-left: 4px solid var(--danger) !important;
-    background: rgba(192,57,43,0.06) !important;
+    border-left: 4px solid var(--up) !important;
+    background: var(--up-bg) !important;
 }
 .stInfo {
     border-left: 4px solid var(--info) !important;
@@ -524,6 +557,10 @@ p {
     text-align: center;
     padding: 20px 16px;
     border-bottom: 1px solid var(--border-light);
+    transition: var(--transition);
+}
+.metric-editorial:hover {
+    background: var(--bg-alt);
 }
 .metric-editorial:last-child {
     border-bottom: none;
@@ -559,7 +596,95 @@ p {
 .data-unavailable::after {
     content: " ⚠";
     font-style: normal;
-    color: var(--warning);
+    color: var(--neutral);
+}
+
+/* ===== 27. 涨跌颜色 (A股习惯: 红涨绿跌) ===== */
+.val-up {
+    color: var(--up) !important;
+    font-weight: 600;
+}
+.val-down {
+    color: var(--down) !important;
+    font-weight: 600;
+}
+.val-neutral {
+    color: var(--text-muted) !important;
+}
+
+/* ===== 28. 加载动画 ===== */
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.fade-in {
+    animation: fadeIn 0.3s ease-out;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+.loading-pulse {
+    animation: pulse 1.5s ease-in-out infinite;
+}
+
+/* ===== 29. 状态指示器 ===== */
+.status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+}
+.status-dot-online {
+    background: var(--down);
+    box-shadow: 0 0 6px rgba(39,174,96,0.4);
+}
+.status-dot-warning {
+    background: var(--neutral);
+    box-shadow: 0 0 6px rgba(212,160,23,0.4);
+}
+.status-dot-offline {
+    background: var(--up);
+    box-shadow: 0 0 6px rgba(192,57,43,0.4);
+}
+
+/* ===== 30. 数据卡片增强 ===== */
+.data-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    margin: 8px 0;
+    box-shadow: var(--shadow-subtle);
+    transition: var(--transition);
+}
+.data-card:hover {
+    box-shadow: var(--shadow-card);
+    border-color: var(--text-muted);
+}
+.data-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-light);
+}
+.data-card-title {
+    font-family: var(--sans);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+.data-card-value {
+    font-family: var(--mono);
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: var(--text-primary);
 }
 </style>
 """, unsafe_allow_html=True)
@@ -569,15 +694,24 @@ p {
 # ============================================================
 with st.sidebar:
     st.markdown("""
-    <div style="text-align:center;padding:20px 0 12px 0;border-bottom:3px solid var(--accent);">
-        <div style="font-family:'Noto Serif SC',serif;font-size:1.8rem;font-weight:900;
-            color:#1a1a2e;letter-spacing:-0.03em;line-height:1;">AETF</div>
+    <div style="text-align:center;padding:24px 0 16px 0;border-bottom:3px solid var(--accent);">
+        <div style="font-family:'Noto Serif SC',serif;font-size:2rem;font-weight:900;
+            color:var(--text-primary);letter-spacing:-0.04em;line-height:1;
+            text-shadow:0 2px 4px rgba(0,0,0,0.05);">AETF</div>
         <div style="font-family:'Inter',sans-serif;font-size:0.55rem;font-weight:600;
-            color:#8a8a9a;letter-spacing:0.2em;margin-top:4px;text-transform:uppercase;">Agent System</div>
+            color:var(--text-muted);letter-spacing:0.25em;margin-top:6px;text-transform:uppercase;">
+            AI ETF Research Platform</div>
     </div>
     """, unsafe_allow_html=True)
 
-    st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:20px'></div>", unsafe_allow_html=True)
+
+    # 导航标题
+    st.markdown("""
+    <div style="font-family:'Inter',sans-serif;font-size:0.6rem;font-weight:600;
+        color:var(--text-caption);letter-spacing:0.15em;text-transform:uppercase;
+        padding:0 16px 8px 16px;">功能导航</div>
+    """, unsafe_allow_html=True)
 
     page = st.radio(
         "NAV",
@@ -586,28 +720,37 @@ with st.sidebar:
         key="nav_radio",
     )
 
-    st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
-    st.markdown("<hr style='border:none;border-top:1px solid #e8e5df;margin:8px 0;'>", unsafe_allow_html=True)
+    st.markdown("<div style='height:20px'></div>", unsafe_allow_html=True)
+    st.markdown("<hr style='border:none;border-top:1px solid var(--border);margin:8px 0;'>", unsafe_allow_html=True)
 
     # 系统状态
+    st.markdown("""
+    <div style="font-family:'Inter',sans-serif;font-size:0.6rem;font-weight:600;
+        color:var(--text-caption);letter-spacing:0.15em;text-transform:uppercase;
+        padding:0 16px 8px 16px;">系统状态</div>
+    """, unsafe_allow_html=True)
+
     from app.config.settings import llm_config
     llm_provider = llm_config.provider
     has_key = bool(getattr(llm_config, f"{llm_provider}_api_key", None))
-    llm_status = "Connected" if has_key else "Key Missing"
-    llm_color = "#27ae60" if has_key else "#d4a017"
+    llm_status = "已连接" if has_key else "未配置"
+    llm_dot = "status-dot-online" if has_key else "status-dot-warning"
 
     st.markdown(f"""
-    <div style="font-family:'Inter',sans-serif;font-size:0.68rem;
-        color:#8a8a9a;line-height:2;letter-spacing:0.02em;">
-        <div style="border-bottom:1px solid #f0ede8;padding:4px 0;">
-            LLM <span style="color:{llm_color};font-weight:600;">{llm_provider.upper()}</span>
-            <span style="color:{llm_color};">●</span> {llm_status}
+    <div style="font-family:'Inter',sans-serif;font-size:0.72rem;
+        color:var(--text-secondary);line-height:2.2;letter-spacing:0.02em;
+        padding:0 16px;">
+        <div style="display:flex;align-items:center;padding:4px 0;">
+            <span class="status-dot {llm_dot}"></span>
+            LLM <span style="font-weight:600;margin-left:4px;">{llm_provider.upper()}</span>
         </div>
-        <div style="border-bottom:1px solid #f0ede8;padding:4px 0;">
-            DATA <span style="color:#1a1a2e;font-weight:500;">Sina + EastMoney</span>
+        <div style="display:flex;align-items:center;padding:4px 0;">
+            <span class="status-dot status-dot-online"></span>
+            DATA <span style="font-weight:500;margin-left:4px;">多源降级</span>
         </div>
-        <div style="padding:4px 0;">
-            SCORE <span style="color:#1a1a2e;font-weight:500;">三层加权系统</span>
+        <div style="display:flex;align-items:center;padding:4px 0;">
+            <span class="status-dot status-dot-online"></span>
+            SCORE <span style="font-weight:500;margin-left:4px;">70+20+10</span>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -616,8 +759,8 @@ with st.sidebar:
 
     st.markdown("""
     <div style="font-family:'Noto Serif SC',serif;font-size:0.72rem;
-        color:#c0392b;font-style:italic;line-height:1.6;border-top:1px solid #e8e5df;
-        padding-top:12px;">
+        color:var(--accent);font-style:italic;line-height:1.6;
+        border-top:1px solid var(--border);padding-top:12px;margin:0 8px;">
         ⚠ 仅供参考，不构成投资建议
     </div>
     """, unsafe_allow_html=True)
@@ -656,6 +799,17 @@ elif page == "📁 历史记录":
 # ============================================================
 st.markdown("""
 <div class="app-footer">
-    AETF-Agent v3.0 &nbsp;·&nbsp; Editorial Design &nbsp;·&nbsp; Multi-Agent AI &nbsp;·&nbsp; © 2026
+    <div style="margin-bottom:8px;">
+        <span style="font-family:'Noto Serif SC',serif;font-weight:700;font-size:0.8rem;
+            color:var(--text-primary);letter-spacing:-0.02em;">AETF</span>
+        <span style="color:var(--text-caption);margin:0 8px;">·</span>
+        <span>AI ETF Research Platform</span>
+    </div>
+    <div>
+        Multi-Agent Analysis &nbsp;·&nbsp; Quantitative Scoring &nbsp;·&nbsp; Backtesting Engine
+    </div>
+    <div style="margin-top:8px;color:var(--text-caption);">
+        © 2026 AETF-Agent &nbsp;·&nbsp; 仅供参考，不构成投资建议
+    </div>
 </div>
 """, unsafe_allow_html=True)

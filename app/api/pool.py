@@ -64,20 +64,20 @@ async def get_etf_pool(
 async def get_stock_pool(
     etf_codes: Optional[str] = Query(None, description="ETF代码列表(逗号分隔)"),
     min_repeat: int = Query(3, ge=1, description="最小出现次数"),
+    n: int = Query(100, ge=1, le=500, description="从ETF数据池取前N只ETF"),
     force_refresh: bool = Query(False, description="强制刷新，清除缓存重新获取"),
 ):
-    """获取个股数据池"""
+    """获取个股数据池 — 从ETF数据池的ETF中筛选重复个股"""
     try:
         if etf_codes:
             codes = [c.strip() for c in etf_codes.split(",") if c.strip()]
         else:
-            # Default: use a set of popular industry ETFs
-            codes = [
-                "510300", "510500", "510050", "512100", "512010",
-                "512800", "515030", "515050", "512690", "512400",
-                "159915", "512760", "515790", "159928", "512200",
-                "512660", "515180", "515700", "159941", "512170",
-            ]
+            # 从ETF数据池获取前N只ETF的代码
+            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=force_refresh)
+            if etf_df.empty:
+                raise HTTPException(status_code=500, detail="无法获取ETF数据池")
+            codes = etf_df["code"].tolist()
+            logger.info(f"Stock pool: using {len(codes)} ETFs from ETF pool")
         # Override config stock_min_repeat with the request parameter
         _stock_pool.config.stock_min_repeat = min_repeat
         # Run synchronous stock pool in thread pool to avoid blocking event loop
@@ -96,8 +96,11 @@ async def get_stock_pool(
         return {
             "items": items,
             "total": len(items),
+            "etf_count": len(codes),
             "generated_at": datetime.now().isoformat(),
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Stock pool endpoint failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -124,18 +127,15 @@ async def export_etf_pool(n: int = Query(100, ge=1, le=500)):
 @router.get("/export/stock", summary="导出个股数据池 Excel")
 async def export_stock_pool(
     etf_codes: Optional[str] = Query(None, description="ETF代码列表(逗号分隔)"),
+    n: int = Query(100, ge=1, le=500, description="从ETF数据池取前N只ETF"),
 ):
     """导出个股数据池 Excel"""
     try:
         if etf_codes:
             codes = [c.strip() for c in etf_codes.split(",") if c.strip()]
         else:
-            codes = [
-                "510300", "510500", "510050", "512100", "512010",
-                "512800", "515030", "515050", "512690", "512400",
-                "159915", "512760", "515790", "159928", "512200",
-                "512660", "515180", "515700", "159941", "512170",
-            ]
+            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n)
+            codes = etf_df["code"].tolist() if not etf_df.empty else []
         df = await asyncio.to_thread(_stock_pool.extract_stocks_from_etfs, etf_codes=codes)
         date_str = datetime.now().strftime("%Y-%m-%d")
         filename = f"{date_str}Stocks.xlsx"
