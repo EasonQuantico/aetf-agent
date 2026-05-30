@@ -121,3 +121,94 @@ async def batch_analysis(
             results.append({"code": code, "error": str(e)})
 
     return {"total": len(results), "results": results}
+
+
+@router.post("/stock", summary="个股深度分析")
+async def analyze_stock(
+    code: str = Query(..., description="Stock code (e.g., 600519)"),
+):
+    """Deep analysis of individual stock using Buffett + Munger agents."""
+    try:
+        from core.data.schema import BasicInfo, MarketData, ValuationData
+        from core.agents.hybrid.buffett_agent import BuffettAgent
+        from core.agents.hybrid.munger_agent import MungerAgent
+
+        provider = get_data_provider()
+
+        # Get stock quote
+        quote = provider.get_stock_quote(code)
+        if not quote:
+            raise HTTPException(404, f"Stock {code} not found")
+
+        # Build ETFState for agents
+        state = ETFState(
+            basic_info=BasicInfo(
+                code=code,
+                name=quote.get("name", ""),
+                industry=quote.get("industry", ""),
+            ),
+            market_data=MarketData(
+                current_price=quote.get("current_price"),
+                change_pct=quote.get("change_pct"),
+                volume=quote.get("volume"),
+                amount=quote.get("amount"),
+            ),
+            valuation_data=ValuationData(
+                pe_ttm=quote.get("pe_ttm"),
+                pb=quote.get("pb"),
+            ),
+        )
+
+        # Run agents in parallel
+        import asyncio
+        buffett = BuffettAgent()
+        munger = MungerAgent()
+
+        buffett_signal, munger_signal = await asyncio.gather(
+            buffett.analyze(state),
+            munger.analyze(state),
+        )
+
+        # Compute combined recommendation
+        signals = [buffett_signal, munger_signal]
+        avg_confidence = sum(s.confidence for s in signals) / len(signals)
+
+        buy_count = sum(1 for s in signals if s.signal.value == "buy")
+        sell_count = sum(1 for s in signals if s.signal.value == "sell")
+
+        if buy_count > sell_count:
+            recommendation = "buy"
+        elif sell_count > buy_count:
+            recommendation = "sell"
+        else:
+            recommendation = "hold"
+
+        return {
+            "code": code,
+            "name": quote.get("name", ""),
+            "quote": {
+                "current_price": quote.get("current_price"),
+                "change_pct": quote.get("change_pct"),
+                "pe_ttm": quote.get("pe_ttm"),
+                "pb": quote.get("pb"),
+                "industry": quote.get("industry", ""),
+            },
+            "buffett": {
+                "signal": buffett_signal.signal.value,
+                "confidence": buffett_signal.confidence,
+                "reasoning": buffett_signal.reasoning,
+            },
+            "munger": {
+                "signal": munger_signal.signal.value,
+                "confidence": munger_signal.confidence,
+                "reasoning": munger_signal.reasoning,
+            },
+            "recommendation": recommendation,
+            "score": round(avg_confidence, 4),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Stock analysis error: {e}")
+        raise HTTPException(500, str(e))
