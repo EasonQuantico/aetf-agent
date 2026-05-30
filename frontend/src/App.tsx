@@ -10,6 +10,7 @@ import Home from './pages/Home';
 import Pool from './pages/Pool';
 import Analysis from './pages/Analysis';
 import Scoring from './pages/Scoring';
+import Backtest from './pages/Backtest';
 
 const { Header, Content, Sider } = Layout;
 
@@ -57,6 +58,7 @@ export default function App() {
             <Route path="/pool" element={<Pool />} />
             <Route path="/analysis" element={<Analysis />} />
             <Route path="/scoring" element={<Scoring />} />
+            <Route path="/backtest" element={<Backtest />} />
             {/* Phase 2 routes */}
           </Routes>
         </Content>
