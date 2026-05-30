@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons';
 import Home from './pages/Home';
 import Pool from './pages/Pool';
+import Analysis from './pages/Analysis';
 
 const { Header, Content, Sider } = Layout;
 
@@ -53,6 +54,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/pool" element={<Pool />} />
+            <Route path="/analysis" element={<Analysis />} />
             {/* Phase 2 routes */}
           </Routes>
         </Content>
