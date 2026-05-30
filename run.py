@@ -104,11 +104,8 @@ def start_api(host="0.0.0.0", port=8000):
         [sys.executable, "-m", "uvicorn", "app.main:app",
          "--host", host, "--port", str(port)],
         cwd=str(PROJECT_ROOT),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     return proc
 
