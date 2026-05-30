@@ -3,6 +3,7 @@
 /backtest - 策略回测
 """
 
+import asyncio
 from typing import Optional
 from fastapi import APIRouter, Query, HTTPException
 from loguru import logger
@@ -13,30 +14,30 @@ from core.backtest.reports.generator import BacktestReportGenerator
 router = APIRouter(prefix="/backtest", tags=["回测"])
 
 
-@router.post("/single", summary="单只ETF回测")
+@router.post("/single", summary="单只ETF/个股回测")
 async def backtest_single(
-    code: str = Query(..., description="ETF代码"),
+    code: str = Query(..., description="ETF/股票代码"),
     initial_capital: Optional[float] = Query(None, description="初始资金"),
     start_date: Optional[str] = Query(None, description="起始日期 YYYYMMDD"),
     end_date: Optional[str] = Query(None, description="结束日期 YYYYMMDD"),
     format: str = Query("summary", description="输出格式 summary/markdown"),
 ):
-    """单只 ETF 回测
-
-    基于简单均线策略进行回测验证
-    """
+    """单只 ETF/个股 回测，基于简单均线策略"""
     try:
         engine = BacktestEngine()
-
-        # 获取历史数据并生成简单信号
         from core.data.astock.provider import get_data_provider
         provider = get_data_provider()
 
-        hist_df = provider.get_etf_hist(
-            code, start_date=start_date, end_date=end_date
+        # 尝试获取ETF历史数据，失败则尝试个股
+        hist_df = await asyncio.to_thread(
+            provider.get_etf_hist, code, start_date=start_date, end_date=end_date
         )
         if hist_df.empty:
-            raise HTTPException(status_code=404, detail=f"ETF {code} 历史数据为空")
+            hist_df = await asyncio.to_thread(
+                provider.get_stock_hist, code, start_date=start_date, end_date=end_date
+            )
+        if hist_df.empty:
+            raise HTTPException(status_code=404, detail=f"{code} 历史数据为空")
 
         # 生成均线交叉信号
         import pandas as pd
@@ -51,7 +52,6 @@ async def backtest_single(
             "signal": "hold",
         })
 
-        # MA5 上穿 MA20 → buy，下穿 → sell
         for i in range(1, len(signals)):
             if pd.notna(ma5.iloc[i]) and pd.notna(ma20.iloc[i]):
                 if ma5.iloc[i] > ma20.iloc[i] and ma5.iloc[i-1] <= ma20.iloc[i-1]:
@@ -59,7 +59,6 @@ async def backtest_single(
                 elif ma5.iloc[i] < ma20.iloc[i] and ma5.iloc[i-1] >= ma20.iloc[i-1]:
                     signals.iloc[i, signals.columns.get_loc("signal")] = "sell"
 
-        # 过滤掉前 20 天无信号的数据
         signals = signals.iloc[20:]
 
         result = engine.run_single(
@@ -83,6 +82,105 @@ async def backtest_single(
     except Exception as e:
         logger.error(f"回测失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/compare", summary="多策略对比")
+async def backtest_compare(
+    code: str = Query(..., description="ETF/stock code"),
+    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
+    initial_capital: Optional[float] = Query(None, description="Initial capital"),
+):
+    """多策略对比: MACD vs Bollinger vs Hold + 沪深300基准"""
+    from core.backtest.compare import StrategyComparator
+    from core.data.astock.provider import get_data_provider
+
+    provider = get_data_provider()
+    comparator = StrategyComparator()
+
+    try:
+        # 获取历史数据（先尝试ETF，再尝试个股）
+        hist = await asyncio.to_thread(provider.get_etf_hist, code)
+        if hist is None or hist.empty:
+            hist = await asyncio.to_thread(provider.get_stock_hist, code)
+        if hist is None or hist.empty:
+            raise HTTPException(404, f"No historical data for {code}")
+
+        # 按日期过滤
+        import pandas as pd
+        hist["date"] = pd.to_datetime(hist["date"])
+        if start_date:
+            hist = hist[hist["date"] >= start_date]
+        if end_date:
+            hist = hist[hist["date"] <= end_date]
+        hist = hist.sort_values("date").reset_index(drop=True)
+
+        if len(hist) < 30:
+            raise HTTPException(400, "Insufficient data (need >= 30 days)")
+
+        # 运行策略对比
+        result = await asyncio.to_thread(
+            comparator.compare, code=code, hist_df=hist, initial_capital=initial_capital
+        )
+
+        # 获取沪深300基准数据
+        csi300_curve = []
+        try:
+            csi300 = await asyncio.to_thread(
+                provider.get_index_hist,
+                symbol="000300",
+                start_date=hist["date"].iloc[0].strftime("%Y%m%d"),
+                end_date=hist["date"].iloc[-1].strftime("%Y%m%d"),
+            )
+            if csi300 is not None and not csi300.empty:
+                csi300["date"] = pd.to_datetime(csi300["date"])
+                csi300 = csi300.sort_values("date").reset_index(drop=True)
+                # 计算归一化收益曲线
+                if "close" in csi300.columns:
+                    first_close = float(csi300["close"].iloc[0])
+                    if first_close > 0:
+                        csi300_curve = (csi300["close"].astype(float) / first_close).tolist()
+        except Exception as e:
+            logger.warning(f"沪深300数据获取失败: {e}")
+
+        # 序列化结果
+        summary = result["summary"]
+        curves = result["curves"]
+
+        # 添加交易详情
+        trades_detail = {}
+        for strategy_name, strategy_result in result.get("results", {}).items():
+            trades = strategy_result.get("trades", [])
+            trades_detail[strategy_name] = {
+                "total_trades": len(trades),
+                "trades": [
+                    {
+                        "date": str(t.get("date", "")),
+                        "type": t.get("type", ""),
+                        "price": round(float(t.get("price", 0)), 4),
+                        "shares": int(t.get("shares", 0)),
+                        "amount": round(float(t.get("amount", 0)), 2),
+                    }
+                    for t in trades[:20]  # 最多返回20笔交易
+                ],
+            }
+
+        return {
+            "code": code,
+            "start_date": str(hist["date"].iloc[0].date()),
+            "end_date": str(hist["date"].iloc[-1].date()),
+            "data_points": len(hist),
+            "strategies": summary,
+            "curves": curves,
+            "csi300_curve": csi300_curve,
+            "trades_detail": trades_detail,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Backtest compare error: {e}")
+        raise HTTPException(500, str(e))
 
 
 @router.post("/portfolio", summary="组合回测")
@@ -112,61 +210,3 @@ async def backtest_portfolio(
     except Exception as e:
         logger.error(f"组合回测失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/compare", summary="多策略对比")
-async def backtest_compare(
-    code: str = Query(..., description="ETF/stock code"),
-    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
-    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
-    initial_capital: Optional[float] = Query(None, description="Initial capital"),
-):
-    """Multi-strategy comparison: MACD vs Bollinger vs Hold."""
-    from core.backtest.compare import StrategyComparator
-    from core.data.astock.provider import get_data_provider
-
-    provider = get_data_provider()
-    comparator = StrategyComparator()
-
-    try:
-        # Get historical data
-        hist = provider.get_etf_hist(code)
-        if hist is None or hist.empty:
-            raise HTTPException(404, f"No historical data for {code}")
-
-        # Filter by date range
-        import pandas as pd
-        hist["date"] = pd.to_datetime(hist["date"])
-        if start_date:
-            hist = hist[hist["date"] >= start_date]
-        if end_date:
-            hist = hist[hist["date"] <= end_date]
-        hist = hist.sort_values("date").reset_index(drop=True)
-
-        if len(hist) < 30:
-            raise HTTPException(400, "Insufficient data (need >= 30 days)")
-
-        # Run comparison
-        result = comparator.compare(
-            code=code,
-            hist_df=hist,
-            initial_capital=initial_capital,
-        )
-
-        # Serialize for JSON
-        summary = result["summary"]
-        curves = result["curves"]
-
-        return {
-            "code": code,
-            "start_date": str(hist["date"].iloc[0].date()),
-            "end_date": str(hist["date"].iloc[-1].date()),
-            "data_points": len(hist),
-            "strategies": summary,
-            "curves": curves,
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(500, str(e))

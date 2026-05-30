@@ -1,12 +1,23 @@
 """Scoring API endpoints for data pool analysis."""
 
+import asyncio
 from fastapi import APIRouter, Query, HTTPException
 from datetime import datetime
 from typing import Optional
-import pandas as pd
 from loguru import logger
 
+from core.data.pool.config import PoolConfig
+from core.data.pool.rate_limiter import RateLimiter
+from core.data.pool.etf_pool import ETFPool
+from core.data.pool.stock_pool import StockPool
+
 router = APIRouter(prefix="/scoring", tags=["评分分析"])
+
+# Shared instances
+_config = PoolConfig()
+_rate_limiter = RateLimiter(calls_per_second=2.0, burst_size=5)
+_etf_pool = ETFPool(_config, _rate_limiter)
+_stock_pool = StockPool(_config, _rate_limiter)
 
 
 @router.get("/pool")
@@ -17,28 +28,20 @@ async def score_pool(
 ):
     """Score all items in a data pool."""
     try:
-        from core.data.astock.provider import get_data_provider
-        from core.data.pool.config import PoolConfig
-        from core.data.pool.rate_limiter import RateLimiter
-        from core.data.pool.etf_pool import ETFPool
-        from core.data.pool.stock_pool import StockPool
-        from core.scoring.quick_scorer import get_quick_scorer
-
-        provider = get_data_provider()
-        config = PoolConfig()
-        limiter = RateLimiter(config)
-        scorer = get_quick_scorer()
-
         if type == "etf":
-            pool = ETFPool(config, limiter)
-            df = pool.fetch_top_etfs(n=n, force_refresh=False)
-            items = df.to_dict(orient="records")
+            df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
         elif type == "stock":
-            pool = StockPool(config, limiter)
-            df = pool.extract_stocks_from_etfs(etf_codes=[], force_refresh=False)
-            items = df.to_dict(orient="records")
+            # 从ETF数据池获取ETF代码
+            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
+            if etf_df.empty:
+                raise HTTPException(500, detail="无法获取ETF数据池")
+            codes = etf_df["code"].tolist()
+            _stock_pool.config.stock_min_repeat = min_repeat
+            df = await asyncio.to_thread(_stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
         else:
             raise HTTPException(400, "type must be 'etf' or 'stock'")
+
+        items = df.to_dict(orient="records")
 
         # Industry distribution
         industry_counts = {}
@@ -74,25 +77,18 @@ async def score_pool(
 @router.get("/industry")
 async def industry_analysis(
     type: str = Query("etf", description="Pool type: etf or stock"),
+    n: int = Query(100, description="Number of ETFs"),
+    min_repeat: int = Query(3, description="Min repeat count for stocks"),
 ):
     """Get industry distribution and performance analysis."""
     try:
-        from core.data.astock.provider import get_data_provider
-        from core.data.pool.config import PoolConfig
-        from core.data.pool.rate_limiter import RateLimiter
-        from core.data.pool.etf_pool import ETFPool
-        from core.data.pool.stock_pool import StockPool
-
-        provider = get_data_provider()
-        config = PoolConfig()
-        limiter = RateLimiter(config)
-
         if type == "etf":
-            pool = ETFPool(config, limiter)
-            df = pool.fetch_top_etfs(n=100, force_refresh=False)
+            df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
         else:
-            pool = StockPool(config, limiter)
-            df = pool.extract_stocks_from_etfs(etf_codes=[], force_refresh=False)
+            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
+            codes = etf_df["code"].tolist() if not etf_df.empty else []
+            _stock_pool.config.stock_min_repeat = min_repeat
+            df = await asyncio.to_thread(_stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
 
         items = df.to_dict(orient="records")
 
@@ -117,5 +113,8 @@ async def industry_analysis(
         result.sort(key=lambda x: x["count"], reverse=True)
 
         return {"type": type, "industries": result}
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.error(f"Industry analysis error: {e}")
         raise HTTPException(500, str(e))

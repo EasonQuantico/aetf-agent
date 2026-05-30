@@ -3,6 +3,7 @@
 /agent/run - 运行 Agent 分析
 """
 
+import asyncio
 from typing import Optional
 from fastapi import APIRouter, Query, HTTPException
 from loguru import logger
@@ -129,14 +130,15 @@ async def analyze_stock(
 ):
     """Deep analysis of individual stock using Buffett + Munger agents."""
     try:
+        import asyncio
         from core.data.schema import BasicInfo, MarketData, ValuationData
         from core.agents.hybrid.buffett_agent import BuffettAgent
         from core.agents.hybrid.munger_agent import MungerAgent
 
         provider = get_data_provider()
 
-        # Get stock quote
-        quote = provider.get_stock_quote(code)
+        # Get stock quote (run in thread to avoid blocking)
+        quote = await asyncio.to_thread(provider.get_stock_quote, code)
         if not quote:
             raise HTTPException(404, f"Stock {code} not found")
 
@@ -160,7 +162,6 @@ async def analyze_stock(
         )
 
         # Run agents in parallel
-        import asyncio
         buffett = BuffettAgent()
         munger = MungerAgent()
 

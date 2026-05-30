@@ -91,6 +91,14 @@ export interface StockAnalysisResult {
   score: number;
 }
 
+export interface BacktestTrade {
+  date: string;
+  type: string;
+  price: number;
+  shares: number;
+  amount: number;
+}
+
 export interface BacktestCompareResult {
   code: string;
   start_date: string;
@@ -107,6 +115,11 @@ export interface BacktestCompareResult {
     total_trades: number;
   }[];
   curves: Record<string, number[]>;
+  csi300_curve: number[];
+  trades_detail: Record<string, {
+    total_trades: number;
+    trades: BacktestTrade[];
+  }>;
 }
 
 export interface HistoryRecord {
