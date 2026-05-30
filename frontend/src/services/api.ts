@@ -38,11 +38,11 @@ export interface PoolResponse<T> {
 
 // Pool API
 export const poolApi = {
-  getETFPool: (n = 100) =>
-    api.get<PoolResponse<ETFPoolItem>>('/pool/etf', { params: { n } }),
+  getETFPool: (n = 100, forceRefresh = false) =>
+    api.get<PoolResponse<ETFPoolItem>>('/pool/etf', { params: { n, force_refresh: forceRefresh } }),
 
-  getStockPool: (minRepeat = 3) =>
-    api.get<PoolResponse<StockPoolItem>>('/pool/stock', { params: { min_repeat: minRepeat } }),
+  getStockPool: (minRepeat = 3, forceRefresh = false) =>
+    api.get<PoolResponse<StockPoolItem>>('/pool/stock', { params: { min_repeat: minRepeat, force_refresh: forceRefresh } }),
 
   exportETFPool: () =>
     api.get<{ file_path: string }>('/pool/export/etf'),

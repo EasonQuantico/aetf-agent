@@ -29,10 +29,13 @@ _exporter = ExcelExporter(_config)
 
 
 @router.get("/etf", summary="获取 ETF 数据池")
-async def get_etf_pool(n: int = Query(100, ge=1, le=500)):
+async def get_etf_pool(
+    n: int = Query(100, ge=1, le=500),
+    force_refresh: bool = Query(False, description="强制刷新，清除缓存重新获取"),
+):
     """获取 ETF 数据池"""
     try:
-        df = _etf_pool.fetch_top_etfs(n=n)
+        df = _etf_pool.fetch_top_etfs(n=n, force_refresh=force_refresh)
         # Ensure we return at most n items (cache may hold more)
         if len(df) > n:
             df = df.head(n)
@@ -59,6 +62,7 @@ async def get_etf_pool(n: int = Query(100, ge=1, le=500)):
 async def get_stock_pool(
     etf_codes: Optional[str] = Query(None, description="ETF代码列表(逗号分隔)"),
     min_repeat: int = Query(3, ge=1, description="最小出现次数"),
+    force_refresh: bool = Query(False, description="强制刷新，清除缓存重新获取"),
 ):
     """获取个股数据池"""
     try:
@@ -74,7 +78,7 @@ async def get_stock_pool(
             ]
         # Override config stock_min_repeat with the request parameter
         _stock_pool.config.stock_min_repeat = min_repeat
-        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes, force_refresh=True)
+        df = _stock_pool.extract_stocks_from_etfs(etf_codes=codes, force_refresh=force_refresh)
         items = df.to_dict(orient="records")
         # Convert NaN/inf to None for JSON serialization
         import math

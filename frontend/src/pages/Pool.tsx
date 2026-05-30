@@ -14,6 +14,7 @@ export default function Pool() {
   const [etfCount, setEtfCount] = useState(100);
   const [stockMinRepeat, setStockMinRepeat] = useState(3);
   const [activeTab, setActiveTab] = useState('etf');
+  const [refreshing, setRefreshing] = useState(false);
 
   const fetchETF = async () => {
     setEtfLoading(true);
@@ -70,6 +71,23 @@ export default function Pool() {
     }
   };
 
+  const handleForceRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const [etfRes, stockRes] = await Promise.all([
+        poolApi.getETFPool(etfCount, true),
+        poolApi.getStockPool(stockMinRepeat, true),
+      ]);
+      setEtfData(etfRes.data.items);
+      setStockData(stockRes.data.items);
+      message.success('数据刷新成功');
+    } catch {
+      message.error('数据刷新失败');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const tabItems = [
     {
       key: 'etf',
@@ -81,6 +99,7 @@ export default function Pool() {
             <Select value={etfCount} onChange={setEtfCount} style={{ width: 120 }}
               options={[10, 20, 50, 100].map(n => ({ value: n, label: `前 ${n}` }))} />
             <Button icon={<ReloadOutlined />} onClick={fetchETF}>刷新</Button>
+            <Button icon={<ReloadOutlined />} onClick={handleForceRefresh} loading={refreshing}>刷新数据</Button>
             <Button icon={<DownloadOutlined />} onClick={() => handleExport('etf')}>导出 Excel</Button>
           </Space>
           <Row gutter={16} style={{ marginBottom: 16 }}>
@@ -107,6 +126,7 @@ export default function Pool() {
             <Select value={stockMinRepeat} onChange={setStockMinRepeat} style={{ width: 120 }}
               options={[3, 5, 10, 20].map(n => ({ value: n, label: `≥ ${n} 次` }))} />
             <Button icon={<ReloadOutlined />} onClick={fetchStock}>刷新</Button>
+            <Button icon={<ReloadOutlined />} onClick={handleForceRefresh} loading={refreshing}>刷新数据</Button>
             <Button icon={<DownloadOutlined />} onClick={() => handleExport('stock')}>导出 Excel</Button>
           </Space>
           <Row gutter={16} style={{ marginBottom: 16 }}>
