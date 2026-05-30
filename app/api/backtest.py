@@ -112,3 +112,61 @@ async def backtest_portfolio(
     except Exception as e:
         logger.error(f"组合回测失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/compare", summary="多策略对比")
+async def backtest_compare(
+    code: str = Query(..., description="ETF/stock code"),
+    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
+    initial_capital: Optional[float] = Query(None, description="Initial capital"),
+):
+    """Multi-strategy comparison: MACD vs Bollinger vs Hold."""
+    from core.backtest.compare import StrategyComparator
+    from core.data.astock.provider import get_data_provider
+
+    provider = get_data_provider()
+    comparator = StrategyComparator()
+
+    try:
+        # Get historical data
+        hist = provider.get_etf_hist(code)
+        if hist is None or hist.empty:
+            raise HTTPException(404, f"No historical data for {code}")
+
+        # Filter by date range
+        import pandas as pd
+        hist["date"] = pd.to_datetime(hist["date"])
+        if start_date:
+            hist = hist[hist["date"] >= start_date]
+        if end_date:
+            hist = hist[hist["date"] <= end_date]
+        hist = hist.sort_values("date").reset_index(drop=True)
+
+        if len(hist) < 30:
+            raise HTTPException(400, "Insufficient data (need >= 30 days)")
+
+        # Run comparison
+        result = comparator.compare(
+            code=code,
+            hist_df=hist,
+            initial_capital=initial_capital,
+        )
+
+        # Serialize for JSON
+        summary = result["summary"]
+        curves = result["curves"]
+
+        return {
+            "code": code,
+            "start_date": str(hist["date"].iloc[0].date()),
+            "end_date": str(hist["date"].iloc[-1].date()),
+            "data_points": len(hist),
+            "strategies": summary,
+            "curves": curves,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, str(e))
