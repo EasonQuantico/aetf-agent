@@ -90,10 +90,14 @@ async def score_pool(
 
         items = df.to_dict(orient="records")
 
-        # 对每个项目进行评分
-        for item in items:
-            score_result = _score_item(item, scorer)
-            item["score"] = score_result
+        # 对每个项目进行评分（在线程池中运行避免阻塞）
+        def score_all():
+            for item in items:
+                score_result = _score_item(item, scorer)
+                item["score"] = score_result
+            return items
+
+        items = await asyncio.to_thread(score_all)
 
         # Industry distribution
         industry_counts = {}
