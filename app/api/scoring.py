@@ -8,11 +8,11 @@ from loguru import logger
 
 router = APIRouter(prefix="/scoring", tags=["评分分析"])
 
-
-def _get_pools():
-    """Lazy import to avoid circular imports and share cache"""
-    from app.api.pool import _etf_pool, _stock_pool
-    return _etf_pool, _stock_pool
+# 使用与pool.py相同的配置，共享每日缓存
+_config = PoolConfig()
+_rate_limiter = RateLimiter(calls_per_second=1.5, burst_size=3)
+_etf_pool = ETFPool(_config, _rate_limiter)
+_stock_pool = StockPool(_config, _rate_limiter)
 
 
 def _score_item(item: dict) -> dict:
@@ -89,18 +89,16 @@ async def score_pool(
 ):
     """Score all items in a data pool."""
     try:
-        etf_pool, stock_pool = _get_pools()
-
         if type == "etf":
-            df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=n, force_refresh=False)
+            df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
         elif type == "stock":
             # 使用固定的100只ETF（确保命中缓存）
-            etf_df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=100, force_refresh=False)
+            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=100, force_refresh=False)
             if etf_df.empty:
                 raise HTTPException(500, detail="无法获取ETF数据池")
             codes = etf_df["code"].tolist()
-            stock_pool.config.stock_min_repeat = min_repeat
-            df = await asyncio.to_thread(stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
+            _stock_pool.config.stock_min_repeat = min_repeat
+            df = await asyncio.to_thread(_stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
         else:
             raise HTTPException(400, "type must be 'etf' or 'stock'")
 
@@ -167,15 +165,13 @@ async def industry_analysis(
 ):
     """Get industry distribution and performance analysis."""
     try:
-        etf_pool, stock_pool = _get_pools()
-
         if type == "etf":
-            df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=n, force_refresh=False)
+            df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
         else:
-            etf_df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=100, force_refresh=False)
+            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=100, force_refresh=False)
             codes = etf_df["code"].tolist() if not etf_df.empty else []
-            stock_pool.config.stock_min_repeat = min_repeat
-            df = await asyncio.to_thread(stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
+            _stock_pool.config.stock_min_repeat = min_repeat
+            df = await asyncio.to_thread(_stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
 
         items = df.to_dict(orient="records")
 
