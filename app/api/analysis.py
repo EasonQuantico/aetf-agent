@@ -159,8 +159,10 @@ def _fetch_tencent_kline(code: str):
     if not kline:
         return pd.DataFrame()
 
-    # 格式: [date, open, close, high, low, volume]
-    df = pd.DataFrame(kline, columns=['date', 'open', 'close', 'high', 'low', 'volume'])
+    # 格式: [date, open, close, high, low, volume] (可能有额外列)
+    # 只取前6列
+    kline_clean = [row[:6] for row in kline if len(row) >= 6]
+    df = pd.DataFrame(kline_clean, columns=['date', 'open', 'close', 'high', 'low', 'volume'])
     for col in ['open', 'close', 'high', 'low', 'volume']:
         df[col] = pd.to_numeric(df[col], errors='coerce')
 
