@@ -67,13 +67,13 @@ export default function Scoring() {
       sorter: (a: any, b: any) => (a.change_pct || 0) - (b.change_pct || 0),
     },
     {
-      title: '量化评分', key: 'quant_score', width: 100,
-      render: (_: any, record: any) => record.score?.quant_score?.toFixed(2) ?? '--',
-      sorter: (a: any, b: any) => (a.score?.quant_score || 0) - (b.score?.quant_score || 0),
+      title: '动量评分', key: 'momentum_score', width: 100,
+      render: (_: any, record: any) => record.score?.momentum_score?.toFixed(2) ?? '--',
+      sorter: (a: any, b: any) => (a.score?.momentum_score || 0) - (b.score?.momentum_score || 0),
     },
     {
-      title: 'Agent评分', key: 'agent_score', width: 100,
-      render: (_: any, record: any) => record.score?.agent_score?.toFixed(2) ?? '--',
+      title: '流动性评分', key: 'liquidity_score', width: 100,
+      render: (_: any, record: any) => record.score?.liquidity_score?.toFixed(2) ?? '--',
     },
     {
       title: '综合评分', key: 'final_score', width: 100,
