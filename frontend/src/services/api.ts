@@ -154,7 +154,7 @@ export const scoringApi = {
 // Analysis API
 export const analysisApi = {
   analyzeStock: (code: string) =>
-    api.post<StockAnalysisResult>('/analysis/stock', null, { params: { code } }),
+    api.post<StockAnalysisResult>('/agent/stock', null, { params: { code } }),
 };
 
 // Backtest API
