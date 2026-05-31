@@ -11,6 +11,7 @@ export default function Scoring() {
 
   const fetchData = async () => {
     setLoading(true);
+    const hide = message.loading(`正在加载${poolType === 'etf' ? 'ETF' : '个股'}评分数据...`, 0);
     try {
       const [poolRes, indRes] = await Promise.all([
         scoringApi.getPool(poolType),
@@ -18,7 +19,9 @@ export default function Scoring() {
       ]);
       setPoolData(poolRes.data);
       setIndustryData(indRes.data.industries);
+      hide();
     } catch {
+      hide();
       message.error('获取评分数据失败');
     } finally {
       setLoading(false);

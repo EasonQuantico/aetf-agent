@@ -20,10 +20,14 @@ export default function Analysis() {
       return;
     }
     setLoading(true);
+    const hide = message.loading('正在进行深度分析（Buffett + Munger Agent，约需20-40秒）...', 0);
     try {
       const res = await analysisApi.analyzeStock(code.trim());
       setResult(res.data);
+      hide();
+      message.success('分析完成');
     } catch {
+      hide();
       message.error('分析失败，请检查代码是否正确');
     } finally {
       setLoading(false);
