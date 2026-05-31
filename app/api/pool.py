@@ -109,6 +109,7 @@ async def get_stock_pool(
 ):
     """获取个股数据池 — 从ETF数据池的ETF中筛选重复个股"""
     try:
+        etf_meta = {}
         if etf_codes:
             codes = [c.strip() for c in etf_codes.split(",") if c.strip()]
         else:
@@ -119,6 +120,14 @@ async def get_stock_pool(
                 _reset_progress()
                 raise HTTPException(status_code=500, detail="无法获取ETF数据池")
             codes = etf_df["code"].tolist()
+            # 构建ETF元数据（包含行业信息）
+            for _, row in etf_df.iterrows():
+                etf_meta[row["code"]] = {
+                    "code": row["code"],
+                    "name": row.get("name", ""),
+                    "industry": row.get("industry", ""),
+                    "sub_industry": row.get("sub_industry", ""),
+                }
             logger.info(f"Stock pool: using {len(codes)} ETFs from ETF pool")
 
         _stock_pool.config.stock_min_repeat = min_repeat
@@ -134,7 +143,7 @@ async def get_stock_pool(
                        f"正在从{total_etfs}只ETF中筛选个股（预计1-2分钟）...")
 
         df = await asyncio.to_thread(
-            _stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=force_refresh
+            _stock_pool.extract_stocks_from_etfs, etf_codes=codes, etf_meta=etf_meta, force_refresh=force_refresh
         )
 
         _stock_pool._progress_callback = None

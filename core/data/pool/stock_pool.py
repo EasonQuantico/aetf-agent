@@ -12,6 +12,61 @@ from core.data.pool.rate_limiter import RateLimiter
 from core.data.etf_pool.classifier import classify_etf, INDUSTRIES, INDUSTRY_CATEGORIES
 
 
+# 基于股票名称的行业分类
+_NAME_INDUSTRY_MAP = {
+    # 银行
+    "银行": "银行", "工商": "银行", "建设": "银行", "农业": "银行", "中国银行": "银行",
+    "招商银行": "银行", "兴业": "银行", "民生": "银行", "浦发": "银行", "光大": "银行",
+    "交通银行": "银行", "邮储": "银行", "中信银行": "银行", "平安银行": "银行",
+    # 保险
+    "保险": "保险", "人寿": "保险", "平安": "保险", "太保": "保险", "新华保险": "保险",
+    # 券商
+    "证券": "券商", "中信证券": "券商", "国泰君安": "券商", "华泰": "券商", "海通": "券商",
+    # 白酒/食品
+    "茅台": "白酒", "五粮液": "白酒", "泸州": "白酒", "汾酒": "白酒", "洋河": "白酒",
+    "伊利": "食品饮料", "蒙牛": "食品饮料", "海天": "食品饮料", "中炬高新": "食品饮料",
+    # 医药
+    "医药": "医药", "药业": "医药", "生物": "医药", "医疗": "医药", "制药": "医药",
+    "恒瑞": "医药", "迈瑞": "医药", "药明": "医药", "片仔癀": "医药", "云南白药": "医药",
+    # 新能源
+    "宁德": "新能源", "比亚迪": "新能源", "隆基": "新能源", "阳光电源": "新能源",
+    "通威": "新能源", "亿纬锂能": "新能源", "赣锋锂业": "新能源",
+    # 汽车
+    "汽车": "汽车", "长城": "汽车", "长安": "汽车", "广汽": "汽车", "上汽": "汽车",
+    # 地产
+    "地产": "房地产", "万科": "房地产", "保利": "房地产", "碧桂园": "房地产",
+    # 科技/半导体
+    "芯片": "半导体", "半导体": "半导体", "集成电路": "半导体", "中芯": "半导体",
+    "科技": "科技", "软件": "软件", "信息": "信息技术",
+    # 家电
+    "格力": "家电", "美的": "家电", "海尔": "家电", "家电": "家电",
+    # 石油石化
+    "石油": "石油石化", "石化": "石油石化", "中石油": "石油石化", "中石化": "石油石化",
+    # 钢铁
+    "钢铁": "钢铁", "宝钢": "钢铁", "鞍钢": "钢铁",
+    # 煤炭
+    "煤炭": "煤炭", "煤业": "煤炭", "神华": "煤炭",
+    # 电力
+    "电力": "电力", "电网": "电力", "国电": "电力", "华能": "电力",
+    # 通信
+    "通信": "通信", "移动": "通信", "联通": "通信", "电信": "通信",
+    # 航空
+    "航空": "航空", "国航": "航空", "南航": "航空", "东航": "航空",
+    # 房地产
+    "置业": "房地产", "置地": "房地产", "房产": "房地产",
+}
+
+
+def _classify_industry_by_name(name: str) -> str:
+    """根据股票名称推断行业"""
+    if not name:
+        return ""
+    for keyword, industry in _NAME_INDUSTRY_MAP.items():
+        if keyword in name:
+            return industry
+    return ""
+
+
 # Market classification rules
 def classify_market(code: str) -> str:
     """Classify stock market based on code.
@@ -293,13 +348,20 @@ class StockPool:
                         industry_found = True
             # Fallback: try provider lookup if no industry from ETF
             if not industry_found:
-                try:
-                    ind, sub_ind = self._get_stock_industry(row["stock_code"], etf_meta)
-                    stock_counts.at[idx, "industry"] = ind
-                    stock_counts.at[idx, "sub_industry"] = sub_ind
-                except Exception:
-                    stock_counts.at[idx, "industry"] = "未分类"
-                    stock_counts.at[idx, "sub_industry"] = "未分类"
+                # 先尝试从股票名称推断行业
+                stock_name = str(row.get("stock_name", ""))
+                ind_from_name = _classify_industry_by_name(stock_name)
+                if ind_from_name:
+                    stock_counts.at[idx, "industry"] = ind_from_name
+                    stock_counts.at[idx, "sub_industry"] = ""
+                else:
+                    try:
+                        ind, sub_ind = self._get_stock_industry(row["stock_code"], etf_meta)
+                        stock_counts.at[idx, "industry"] = ind
+                        stock_counts.at[idx, "sub_industry"] = sub_ind
+                    except Exception:
+                        stock_counts.at[idx, "industry"] = "其他"
+                        stock_counts.at[idx, "sub_industry"] = ""
 
         # Sort by count descending
         stock_counts = stock_counts.sort_values("count", ascending=False).reset_index(drop=True)

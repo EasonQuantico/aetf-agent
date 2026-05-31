@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Card, Row, Col, Select, Spin, Statistic, message } from 'antd';
+import { Card, Row, Col, Select, Spin, Statistic, message, Table, Tag, Tabs } from 'antd';
 import ReactECharts from 'echarts-for-react';
 import { scoringApi, type ScoringResult, type IndustryData } from '../services/api';
 
@@ -52,6 +52,87 @@ export default function Scoring() {
     }],
   }), [industryData]);
 
+  // 评分表格列
+  const scoreColumns = [
+    { title: '代码', dataIndex: 'code', key: 'code', width: 100 },
+    { title: '名称', dataIndex: 'name', key: 'name', width: 120 },
+    { title: '行业', dataIndex: 'industry', key: 'industry', width: 100 },
+    {
+      title: '涨跌幅', dataIndex: 'change_pct', key: 'change_pct', width: 100,
+      render: (v: number) => (
+        <span style={{ color: (v ?? 0) >= 0 ? '#C62828' : '#2E7D32' }}>
+          {v > 0 ? '+' : ''}{v?.toFixed(2)}%
+        </span>
+      ),
+      sorter: (a: any, b: any) => (a.change_pct || 0) - (b.change_pct || 0),
+    },
+    {
+      title: '量化评分', key: 'quant_score', width: 100,
+      render: (_: any, record: any) => record.score?.quant_score?.toFixed(2) ?? '--',
+      sorter: (a: any, b: any) => (a.score?.quant_score || 0) - (b.score?.quant_score || 0),
+    },
+    {
+      title: 'Agent评分', key: 'agent_score', width: 100,
+      render: (_: any, record: any) => record.score?.agent_score?.toFixed(2) ?? '--',
+    },
+    {
+      title: '综合评分', key: 'final_score', width: 100,
+      render: (_: any, record: any) => {
+        const score = record.score?.final_score;
+        if (!score) return '--';
+        return <span style={{ fontWeight: 700 }}>{score.toFixed(2)}</span>;
+      },
+      sorter: (a: any, b: any) => (a.score?.final_score || 0) - (b.score?.final_score || 0),
+      defaultSortOrder: 'descend' as const,
+    },
+    {
+      title: '建议', key: 'recommendation', width: 80,
+      render: (_: any, record: any) => {
+        const rec = record.score?.recommendation || 'hold';
+        const color = rec === 'buy' ? 'red' : rec === 'sell' ? 'green' : 'blue';
+        const text = rec === 'buy' ? '买入' : rec === 'sell' ? '卖出' : '持有';
+        return <Tag color={color}>{text}</Tag>;
+      },
+    },
+  ];
+
+  // 推荐分布饼图
+  const recPieOption = useMemo(() => {
+    if (!poolData?.recommendation_counts) return null;
+    const counts = poolData.recommendation_counts;
+    return {
+      tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+      series: [{
+        type: 'pie',
+        radius: ['35%', '65%'],
+        data: [
+          { name: '买入', value: counts.buy || 0, itemStyle: { color: '#C62828' } },
+          { name: '持有', value: counts.hold || 0, itemStyle: { color: '#1677ff' } },
+          { name: '卖出', value: counts.sell || 0, itemStyle: { color: '#2E7D32' } },
+        ],
+      }],
+    };
+  }, [poolData]);
+
+  // 行业评分柱状图
+  const industryScoreBarOption = useMemo(() => {
+    if (!poolData?.industry_avg_score) return null;
+    const scores = poolData.industry_avg_score;
+    const industries = Object.keys(scores);
+    return {
+      tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: industries, axisLabel: { rotate: 45 } },
+      yAxis: { type: 'value', name: '平均评分', min: 1, max: 5 },
+      series: [{
+        type: 'bar',
+        data: industries.map(ind => ({
+          value: scores[ind],
+          itemStyle: { color: scores[ind] >= 3.5 ? '#C62828' : scores[ind] >= 2.5 ? '#1677ff' : '#2E7D32' },
+        })),
+      }],
+    };
+  }, [poolData]);
+
   if (loading) return <Spin size="large" style={{ display: 'block', margin: '100px auto' }} />;
 
   return (
@@ -65,21 +146,54 @@ export default function Scoring() {
 
       {poolData && (
         <>
+          {/* 统计卡片 */}
           <Row gutter={16} style={{ marginBottom: 16 }}>
-            <Col span={6}><Card><Statistic title="总数" value={poolData.total} /></Card></Col>
-            <Col span={6}><Card><Statistic title="行业数" value={Object.keys(poolData.industry_distribution).length} /></Card></Col>
-            <Col span={6}><Card><Statistic title="上涨行业" value={Object.values(poolData.industry_avg_change).filter(v => v > 0).length} valueStyle={{ color: '#C62828' }} /></Card></Col>
-            <Col span={6}><Card><Statistic title="下跌行业" value={Object.values(poolData.industry_avg_change).filter(v => v < 0).length} valueStyle={{ color: '#2E7D32' }} /></Card></Col>
+            <Col span={4}><Card><Statistic title="总数" value={poolData.total} /></Card></Col>
+            <Col span={4}><Card><Statistic title="行业数" value={Object.keys(poolData.industry_distribution).length} /></Card></Col>
+            <Col span={4}>
+              <Card><Statistic title="买入" value={poolData.recommendation_counts?.buy || 0} valueStyle={{ color: '#C62828' }} /></Card>
+            </Col>
+            <Col span={4}>
+              <Card><Statistic title="持有" value={poolData.recommendation_counts?.hold || 0} valueStyle={{ color: '#1677ff' }} /></Card>
+            </Col>
+            <Col span={4}>
+              <Card><Statistic title="卖出" value={poolData.recommendation_counts?.sell || 0} valueStyle={{ color: '#2E7D32' }} /></Card>
+            </Col>
+            <Col span={4}>
+              <Card><Statistic title="上涨行业" value={Object.values(poolData.industry_avg_change).filter(v => v > 0).length} valueStyle={{ color: '#C62828' }} /></Card>
+            </Col>
           </Row>
 
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
+          {/* 图表 */}
+          <Row gutter={16} style={{ marginBottom: 16 }}>
+            <Col xs={24} md={8}>
               <Card title="行业分布"><ReactECharts option={industryPieOption} style={{ height: 300 }} /></Card>
             </Col>
-            <Col xs={24} md={12}>
+            <Col xs={24} md={8}>
+              <Card title="推荐分布">{recPieOption && <ReactECharts option={recPieOption} style={{ height: 300 }} />}</Card>
+            </Col>
+            <Col xs={24} md={8}>
               <Card title="行业平均涨跌幅"><ReactECharts option={industryBarOption} style={{ height: 300 }} /></Card>
             </Col>
           </Row>
+
+          {industryScoreBarOption && (
+            <Card title="行业平均评分" style={{ marginBottom: 16 }}>
+              <ReactECharts option={industryScoreBarOption} style={{ height: 300 }} />
+            </Card>
+          )}
+
+          {/* 评分详情表格 */}
+          <Card title="评分详情">
+            <Table
+              columns={scoreColumns}
+              dataSource={poolData.items}
+              rowKey="code"
+              pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
+              scroll={{ x: 900 }}
+              size="small"
+            />
+          </Card>
         </>
       )}
     </div>
