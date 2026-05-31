@@ -36,8 +36,20 @@ export interface PoolResponse<T> {
   generated_at: string;
 }
 
+// Pool Progress
+export interface PoolProgress {
+  task: string;
+  current: number;
+  total: number;
+  message: string;
+  is_running: boolean;
+}
+
 // Pool API
 export const poolApi = {
+  getProgress: () =>
+    api.get<PoolProgress>('/pool/progress'),
+
   getETFPool: (n = 100, forceRefresh = false) =>
     api.get<PoolResponse<ETFPoolItem>>('/pool/etf', { params: { n, force_refresh: forceRefresh } }),
 
