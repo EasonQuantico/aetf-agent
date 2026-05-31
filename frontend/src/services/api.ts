@@ -170,8 +170,8 @@ export interface HistoryRecord {
 
 // Scoring API
 export const scoringApi = {
-  getPool: (type: 'etf' | 'stock' = 'etf', n = 100, minRepeat = 3) =>
-    api.get<ScoringResult>('/scoring/pool', { params: { type, n, min_repeat: minRepeat } }),
+  getPool: (type: 'etf' | 'stock' = 'etf', n = 100, minRepeat = 3, useAgent = false) =>
+    api.get<ScoringResult>('/scoring/pool', { params: { type, n, min_repeat: minRepeat, use_agent: useAgent } }),
 
   getIndustry: (type: 'etf' | 'stock' = 'etf') =>
     api.get<{ type: string; industries: IndustryData[] }>('/scoring/industry', { params: { type } }),
