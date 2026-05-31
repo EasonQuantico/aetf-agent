@@ -9,6 +9,11 @@ from loguru import logger
 router = APIRouter(prefix="/scoring", tags=["评分分析"])
 
 # 使用与pool.py相同的配置，共享每日缓存
+from core.data.pool.config import PoolConfig
+from core.data.pool.rate_limiter import RateLimiter
+from core.data.pool.etf_pool import ETFPool
+from core.data.pool.stock_pool import StockPool
+
 _config = PoolConfig()
 _rate_limiter = RateLimiter(calls_per_second=1.5, burst_size=3)
 _etf_pool = ETFPool(_config, _rate_limiter)
