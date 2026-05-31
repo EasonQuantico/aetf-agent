@@ -349,9 +349,10 @@ class StockPool:
         df["turnover_rate"] = None
 
         total = len(df)
+        current = 0
         for idx, row in df.iterrows():
             stock_code = row["stock_code"]
-            current = idx + 1 if isinstance(idx, int) else list(df.index).index(idx) + 1
+            current += 1
 
             if progress_callback:
                 progress_callback("stock_quotes", current, total,
