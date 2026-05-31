@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Card, Row, Col, Select, Button, Space, Tabs, message, Progress, Alert } from 'antd';
 import { DownloadOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
-import { poolApi, type ETFPoolItem, type StockPoolItem } from '../services/api';
+import { poolApi, type ETFPoolItem, type StockPoolItem, type PoolProgress } from '../services/api';
 import PoolTable from '../components/PoolTable';
 import IndustryPie from '../components/IndustryPie';
 import ChangeHist from '../components/ChangeHist';
@@ -15,38 +15,36 @@ export default function Pool() {
   const [stockMinRepeat, setStockMinRepeat] = useState(3);
   const [activeTab, setActiveTab] = useState('etf');
   const [refreshing, setRefreshing] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [progressText, setProgressText] = useState('');
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const [progress, setProgress] = useState<PoolProgress | null>(null);
+  const pollRef = useRef<NodeJS.Timeout | null>(null);
 
-  // 模拟进度条（因为实际无法获取后端进度）
-  const startProgress = (text: string, duration: number) => {
-    setProgress(0);
-    setProgressText(text);
-    let p = 0;
-    const interval = duration / 20;
-    timerRef.current = setInterval(() => {
-      p += Math.random() * 8 + 2;
-      if (p >= 90) p = 90; // 最多到90%，等实际完成再设100%
-      setProgress(Math.min(p, 90));
-    }, interval);
-  };
+  // 轮询进度
+  const startPolling = useCallback(() => {
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await poolApi.getProgress();
+        setProgress(res.data);
+      } catch {
+        // ignore polling errors
+      }
+    }, 500); // 每500ms轮询一次
+  }, []);
 
-  const stopProgress = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
     }
-    setProgress(100);
-    setTimeout(() => {
-      setProgress(0);
-      setProgressText('');
-    }, 1000);
-  };
+    setProgress(null);
+  }, []);
+
+  useEffect(() => {
+    return () => stopPolling();
+  }, [stopPolling]);
 
   const fetchETF = async () => {
     setEtfLoading(true);
-    startProgress('正在获取ETF数据池...', 5000);
+    startPolling();
     try {
       const res = await poolApi.getETFPool(etfCount);
       setEtfData(res.data.items);
@@ -55,13 +53,13 @@ export default function Pool() {
       message.error('获取 ETF 数据池失败');
     } finally {
       setEtfLoading(false);
-      stopProgress();
+      stopPolling();
     }
   };
 
   const fetchStock = async () => {
     setStockLoading(true);
-    startProgress(`正在从${etfCount}只ETF中筛选个股（约需30-60秒）...`, 40000);
+    startPolling();
     try {
       const res = await poolApi.getStockPool(stockMinRepeat, etfCount);
       setStockData(res.data.items);
@@ -70,7 +68,7 @@ export default function Pool() {
       message.error('获取个股数据池失败');
     } finally {
       setStockLoading(false);
-      stopProgress();
+      stopPolling();
     }
   };
 
@@ -110,11 +108,11 @@ export default function Pool() {
 
   const handleForceRefresh = async () => {
     setRefreshing(true);
+    startPolling();
     let etfOk = false;
     let stockOk = false;
     try {
-      // Step 1: Refresh ETF pool (fast)
-      startProgress('步骤1/2: 正在刷新ETF数据池...', 5000);
+      // Step 1: Refresh ETF pool
       try {
         const etfRes = await poolApi.getETFPool(etfCount, true);
         setEtfData(etfRes.data.items);
@@ -123,10 +121,8 @@ export default function Pool() {
       } catch {
         message.warning('ETF 数据池刷新失败');
       }
-      stopProgress();
 
-      // Step 2: Refresh stock pool (slow)
-      startProgress(`步骤2/2: 正在从${etfCount}只ETF中筛选个股（约需30-60秒）...`, 45000);
+      // Step 2: Refresh stock pool
       try {
         const stockRes = await poolApi.getStockPool(stockMinRepeat, etfCount, true);
         setStockData(stockRes.data.items);
@@ -135,7 +131,6 @@ export default function Pool() {
       } catch {
         message.warning('个股数据池刷新失败');
       }
-      stopProgress();
 
       if (etfOk && stockOk) {
         message.success('数据刷新成功');
@@ -144,8 +139,32 @@ export default function Pool() {
       }
     } finally {
       setRefreshing(false);
-      stopProgress();
+      stopPolling();
     }
+  };
+
+  // 渲染进度条
+  const renderProgress = () => {
+    if (!progress || !progress.is_running || progress.total === 0) return null;
+    const percent = Math.round((progress.current / progress.total) * 100);
+    return (
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message={
+          <div>
+            <div style={{ marginBottom: 8, fontWeight: 500 }}>{progress.message}</div>
+            <Progress
+              percent={percent}
+              status="active"
+              size="small"
+              format={() => `${progress.current}/${progress.total}`}
+            />
+          </div>
+        }
+      />
+    );
   };
 
   const tabItems = [
@@ -163,19 +182,7 @@ export default function Pool() {
               type="primary">刷新数据</Button>
             <Button icon={<DownloadOutlined />} onClick={() => handleExport('etf')}>导出 Excel</Button>
           </Space>
-          {progress > 0 && (
-            <Alert
-              type="info"
-              showIcon
-              style={{ marginBottom: 16 }}
-              message={
-                <div>
-                  <div style={{ marginBottom: 8 }}>{progressText}</div>
-                  <Progress percent={Math.round(progress)} status="active" size="small" />
-                </div>
-              }
-            />
-          )}
+          {renderProgress()}
           <Row gutter={16} style={{ marginBottom: 16 }}>
             <Col xs={24} md={12}>
               <Card><IndustryPie data={etfIndustry} title="ETF 行业分布" /></Card>
@@ -204,19 +211,7 @@ export default function Pool() {
               type="primary">刷新数据</Button>
             <Button icon={<DownloadOutlined />} onClick={() => handleExport('stock')}>导出 Excel</Button>
           </Space>
-          {progress > 0 && (
-            <Alert
-              type="info"
-              showIcon
-              style={{ marginBottom: 16 }}
-              message={
-                <div>
-                  <div style={{ marginBottom: 8 }}>{progressText}</div>
-                  <Progress percent={Math.round(progress)} status="active" size="small" />
-                </div>
-              }
-            />
-          )}
+          {renderProgress()}
           <Row gutter={16} style={{ marginBottom: 16 }}>
             <Col xs={24} md={12}>
               <Card><IndustryPie data={stockIndustry} title="个股行业分布" /></Card>

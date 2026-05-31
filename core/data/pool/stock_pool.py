@@ -329,6 +329,57 @@ class StockPool:
 
         return df
 
+    def _fetch_stock_quotes_with_progress(self, df: pd.DataFrame, provider, progress_callback=None) -> pd.DataFrame:
+        """Fetch stock quotes with progress callback.
+
+        Args:
+            df: DataFrame with stock_code column
+            provider: Data provider instance
+            progress_callback: Optional callback(task, current, total, message) for progress updates
+
+        Returns:
+            DataFrame with additional quote columns
+        """
+        # Initialize new columns
+        df["current_price"] = None
+        df["change_pct"] = None
+        df["volume"] = None
+        df["amount"] = None
+        df["close"] = None
+        df["turnover_rate"] = None
+
+        total = len(df)
+        for idx, row in df.iterrows():
+            stock_code = row["stock_code"]
+            current = idx + 1 if isinstance(idx, int) else list(df.index).index(idx) + 1
+
+            if progress_callback:
+                progress_callback("stock_quotes", current, total,
+                                f"获取行情: {current}/{total} ({stock_code})")
+
+            # Rate limit
+            if not self.rate_limiter.acquire():
+                logger.warning(f"Stock pool: rate limiter timeout at stock {idx}")
+                continue
+
+            try:
+                quote = provider.get_stock_quote(stock_code)
+                if quote and isinstance(quote, dict):
+                    df.at[idx, "current_price"] = quote.get("current_price")
+                    df.at[idx, "change_pct"] = quote.get("change_pct")
+                    df.at[idx, "volume"] = quote.get("volume")
+                    df.at[idx, "amount"] = quote.get("amount")
+                    df.at[idx, "close"] = quote.get("close")
+                    df.at[idx, "turnover_rate"] = quote.get("turn_over_rate")
+            except Exception as e:
+                logger.debug(f"Stock pool: failed to get quote for {stock_code}: {e}")
+
+        # Convert to numeric
+        for col in ["current_price", "change_pct", "volume", "amount", "close", "turnover_rate"]:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        return df
+
     def _is_cache_valid(self) -> bool:
         """Check if cache is still valid."""
         if self._cache is None:
