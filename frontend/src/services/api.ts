@@ -41,8 +41,8 @@ export const poolApi = {
   getETFPool: (n = 100, forceRefresh = false) =>
     api.get<PoolResponse<ETFPoolItem>>('/pool/etf', { params: { n, force_refresh: forceRefresh } }),
 
-  getStockPool: (minRepeat = 3, forceRefresh = false) =>
-    api.get<PoolResponse<StockPoolItem>>('/pool/stock', { params: { min_repeat: minRepeat, force_refresh: forceRefresh } }),
+  getStockPool: (minRepeat = 3, n = 50, forceRefresh = false) =>
+    api.get<PoolResponse<StockPoolItem>>('/pool/stock', { params: { min_repeat: minRepeat, n, force_refresh: forceRefresh } }),
 
   exportETFPool: () =>
     api.get<{ file_path: string }>('/pool/export/etf'),
