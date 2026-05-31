@@ -16,10 +16,14 @@ export default function Backtest() {
       return;
     }
     setLoading(true);
+    const hide = message.loading('正在运行多策略回测对比（MACD/布林带/买入持有 + 沪深300基准）...', 0);
     try {
       const res = await backtestApi.compare(code.trim(), startDate || undefined, endDate || undefined);
       setResult(res.data);
+      hide();
+      message.success('回测完成');
     } catch {
+      hide();
       message.error('回测失败');
     } finally {
       setLoading(false);
