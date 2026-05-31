@@ -1,18 +1,42 @@
 """Scoring API endpoints for data pool analysis."""
 
 import asyncio
+import pandas as pd
 from fastapi import APIRouter, Query, HTTPException
 from datetime import datetime
 from typing import Optional
+from pathlib import Path
 from loguru import logger
 
 router = APIRouter(prefix="/scoring", tags=["评分分析"])
 
+# 每日缓存目录
+_DAILY_CACHE_DIR = Path("database/daily_cache")
 
-def _get_pools():
-    """获取共享的池实例（延迟导入避免循环依赖）"""
-    from app.api.pool import _etf_pool, _stock_pool
-    return _etf_pool, _stock_pool
+
+def _load_etf_cache(n: int = 100) -> pd.DataFrame:
+    """从每日缓存加载ETF数据"""
+    today = datetime.now().strftime("%Y-%m-%d")
+    cache_path = _DAILY_CACHE_DIR / f"etf_pool_{today}.parquet"
+    if cache_path.exists():
+        try:
+            df = pd.read_parquet(cache_path)
+            return df.head(n) if len(df) > n else df
+        except Exception as e:
+            logger.warning(f"加载ETF缓存失败: {e}")
+    return pd.DataFrame()
+
+
+def _load_stock_cache(etf_count: int = 100) -> pd.DataFrame:
+    """从每日缓存加载个股数据"""
+    today = datetime.now().strftime("%Y-%m-%d")
+    cache_path = _DAILY_CACHE_DIR / f"stock_pool_{today}_{etf_count}etfs.parquet"
+    if cache_path.exists():
+        try:
+            return pd.read_parquet(cache_path)
+        except Exception as e:
+            logger.warning(f"加载个股缓存失败: {e}")
+    return pd.DataFrame()
 
 
 def _score_item(item: dict) -> dict:
@@ -89,20 +113,18 @@ async def score_pool(
 ):
     """Score all items in a data pool."""
     try:
-        etf_pool, stock_pool = _get_pools()
-
         if type == "etf":
-            df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=n, force_refresh=False)
+            df = await asyncio.to_thread(_load_etf_cache, n)
         elif type == "stock":
-            # 使用固定的100只ETF（确保命中缓存）
-            etf_df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=100, force_refresh=False)
-            if etf_df.empty:
-                raise HTTPException(500, detail="无法获取ETF数据池")
-            codes = etf_df["code"].tolist()
-            stock_pool.config.stock_min_repeat = min_repeat
-            df = await asyncio.to_thread(stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
+            df = await asyncio.to_thread(_load_stock_cache, 100)
+            # 按 min_repeat 过滤
+            if not df.empty and "repeat_count" in df.columns:
+                df = df[df["repeat_count"] >= min_repeat]
         else:
             raise HTTPException(400, "type must be 'etf' or 'stock'")
+
+        if df.empty:
+            raise HTTPException(404, "无缓存数据，请先在数据池页面刷新数据")
 
         items = df.to_dict(orient="records")
 
@@ -167,15 +189,15 @@ async def industry_analysis(
 ):
     """Get industry distribution and performance analysis."""
     try:
-        etf_pool, stock_pool = _get_pools()
-
         if type == "etf":
-            df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=n, force_refresh=False)
+            df = await asyncio.to_thread(_load_etf_cache, n)
         else:
-            etf_df = await asyncio.to_thread(etf_pool.fetch_top_etfs, n=100, force_refresh=False)
-            codes = etf_df["code"].tolist() if not etf_df.empty else []
-            stock_pool.config.stock_min_repeat = min_repeat
-            df = await asyncio.to_thread(stock_pool.extract_stocks_from_etfs, etf_codes=codes, force_refresh=False)
+            df = await asyncio.to_thread(_load_stock_cache, 100)
+            if not df.empty and "repeat_count" in df.columns:
+                df = df[df["repeat_count"] >= min_repeat]
+
+        if df.empty:
+            raise HTTPException(404, "无缓存数据，请先在数据池页面刷新数据")
 
         items = df.to_dict(orient="records")
 
