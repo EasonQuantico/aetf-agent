@@ -419,6 +419,9 @@ class AStockDataProvider:
 
         # 如果输入是名称，尝试搜索
         if not clean.isdigit():
+            # 检查是否是美股代码（纯字母，如 AAPL, NVDA, TSLA）
+            if clean.isalpha() and len(clean) <= 5:
+                return self._get_us_stock_quote(clean.upper())
             logger.info(f"输入不是数字代码，尝试通过名称搜索: {clean}")
             searched_code = self._search_stock_by_name(clean)
             if searched_code:
@@ -721,6 +724,84 @@ class AStockDataProvider:
 
         logger.warning(f"港股所有数据源均未找到 {code}")
         return {}
+
+    def _get_us_stock_quote(self, code: str) -> dict:
+        """获取美股实时报价（通过 Yahoo Finance API）
+
+        Args:
+            code: 美股代码（如 AAPL, NVDA, TSLA）
+
+        Returns:
+            报价字典，包含 current_price, change_pct 等字段
+        """
+        import requests
+
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{code}?interval=1d&range=5d"
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+            r = requests.get(url, headers=headers, timeout=15)
+            data = r.json()
+
+            if "chart" not in data or "result" not in data["chart"]:
+                logger.warning(f"Yahoo Finance API 返回异常: {code}")
+                return {}
+
+            result = data["chart"]["result"][0]
+            meta = result.get("meta", {})
+            indicators = result.get("indicators", {})
+            quote = indicators.get("quote", [{}])[0] if indicators.get("quote") else {}
+
+            current_price = meta.get("regularMarketPrice", 0)
+            prev_close = meta.get("chartPreviousClose", meta.get("previousClose", 0))
+
+            # 从历史数据获取更多信息
+            closes = quote.get("close", [])
+            volumes = quote.get("volume", [])
+            highs = quote.get("high", [])
+            lows = quote.get("low", [])
+            opens = quote.get("open", [])
+
+            # 取最新有效值
+            def last_valid(arr):
+                if not arr:
+                    return None
+                for v in reversed(arr):
+                    if v is not None and v == v:  # not None and not NaN
+                        return v
+                return None
+
+            last_close = last_valid(closes) or current_price
+            last_volume = last_valid(volumes)
+            last_high = last_valid(highs)
+            last_low = last_valid(lows)
+            last_open = last_valid(opens)
+
+            change_pct = 0
+            if prev_close and prev_close > 0:
+                change_pct = round((current_price / prev_close - 1) * 100, 2)
+
+            logger.info(f"美股行情获取成功 {code}: price={current_price}")
+            return {
+                "code": code,
+                "name": meta.get("shortName", code),
+                "current_price": current_price,
+                "change_pct": change_pct,
+                "change_amt": round(current_price - prev_close, 2) if prev_close else 0,
+                "volume": last_volume,
+                "amount": None,
+                "high": last_high,
+                "low": last_low,
+                "open": last_open,
+                "close": prev_close,
+                "turn_over_rate": None,
+                "pe_ttm": None,
+                "pb": None,
+                "total_mv": meta.get("marketCap"),
+                "circ_mv": None,
+            }
+        except Exception as e:
+            logger.warning(f"Yahoo Finance 获取美股失败 {code}: {e}")
+            return {}
 
     def _build_quote_dict(self, row) -> dict:
         """从 DataFrame 行构建报价字典"""

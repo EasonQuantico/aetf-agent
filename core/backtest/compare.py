@@ -73,10 +73,16 @@ class StrategyComparator:
                     "total_trades": result.get("total_trades", 0),
                 })
 
-                # Extract NAV curve
+                # Extract NAV curve (归一化到起始值=1.0)
                 pv = result.get("portfolio_values")
                 if pv is not None and isinstance(pv, pd.DataFrame):
-                    curves[name] = pv["portfolio_value"].tolist()
+                    values = pv["portfolio_value"].tolist()
+                    if values and values[0] > 0:
+                        # 归一化：所有值除以起始值
+                        start_val = values[0]
+                        curves[name] = [v / start_val for v in values]
+                    else:
+                        curves[name] = values
 
             except Exception as e:
                 logger.error(f"Strategy {name} error: {e}")
