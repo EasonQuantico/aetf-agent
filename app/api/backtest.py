@@ -151,18 +151,19 @@ async def backtest_compare(
         trades_detail = {}
         for strategy_name, strategy_result in result.get("results", {}).items():
             trades = strategy_result.get("trades", [])
+            trades_list = []
+            for t in trades[:20]:  # 最多返回20笔交易
+                # Trade对象有属性: code, direction, price, quantity, commission, timestamp
+                trades_list.append({
+                    "date": str(getattr(t, "timestamp", "")),
+                    "type": getattr(t, "direction", ""),
+                    "price": round(float(getattr(t, "price", 0)), 4),
+                    "shares": int(getattr(t, "quantity", 0)),
+                    "amount": round(float(getattr(t, "price", 0) * getattr(t, "quantity", 0)), 2),
+                })
             trades_detail[strategy_name] = {
                 "total_trades": len(trades),
-                "trades": [
-                    {
-                        "date": str(t.get("date", "")),
-                        "type": t.get("type", ""),
-                        "price": round(float(t.get("price", 0)), 4),
-                        "shares": int(t.get("shares", 0)),
-                        "amount": round(float(t.get("amount", 0)), 2),
-                    }
-                    for t in trades[:20]  # 最多返回20笔交易
-                ],
+                "trades": trades_list,
             }
 
         return {
