@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Card, Input, Button, Row, Col, Tag, Spin, Descriptions, message, Divider, Statistic } from 'antd';
+import { Card, Input, Button, Row, Col, Tag, Spin, Descriptions, message, Divider, Statistic, Alert } from 'antd';
 import { SearchOutlined, ArrowUpOutlined, ArrowDownOutlined } from '@ant-design/icons';
 import { analysisApi, type StockAnalysisResult } from '../services/api';
 
@@ -54,6 +54,20 @@ export default function Analysis() {
 
   return (
     <div>
+      {/* 执行说明 */}
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="个股深度分析使用说明"
+        description={
+          <div>
+            <p><strong>操作步骤：</strong>输入股票代码（如 600519、000858）→ 点击「分析」→ 等待Buffett和Munger Agent分析完成（约20-40秒）→ 查看分析报告。</p>
+            <p><strong>分析内容：</strong>基本面数据、技术指标（MA/RSI/MACD/布林带）、风险指标（波动率/最大回撤/VaR）、资金流向、Buffett护城河分析、Munger逆向思维分析。</p>
+            <p><strong>数据来源：</strong>实时行情（腾讯API）+ 历史K线 + 资金流向数据。</p>
+          </div>
+        }
+      />
       <Card style={{ marginBottom: 16 }}>
         <Input.Search
           placeholder="输入股票代码，如 600519"

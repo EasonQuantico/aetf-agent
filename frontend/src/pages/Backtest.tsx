@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Card, Input, DatePicker, Button, Table, Row, Col, Spin, message, Tabs, Tag } from 'antd';
+import { Card, Input, DatePicker, Button, Table, Row, Col, Spin, message, Tabs, Tag, Alert } from 'antd';
 import ReactECharts from 'echarts-for-react';
 import { backtestApi, type BacktestCompareResult } from '../services/api';
 
@@ -90,6 +90,20 @@ export default function Backtest() {
 
   return (
     <div>
+      {/* 执行说明 */}
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="回测报告使用说明"
+        description={
+          <div>
+            <p><strong>操作步骤：</strong>输入ETF或股票代码 → 选择起止日期（可选）→ 点击「回测对比」→ 查看多策略对比结果。</p>
+            <p><strong>对比策略：</strong>MACD（均线交叉）、布林带（上下轨突破）、买入持有（基准）+ 沪深300指数对比。</p>
+            <p><strong>输出内容：</strong>收益曲线对比图、策略指标表（年化收益/最大回撤/夏普比率/胜率）、交易详情。</p>
+          </div>
+        }
+      />
       <Card style={{ marginBottom: 16 }}>
         <Row gutter={16} align="middle">
           <Col><Input placeholder="ETF或股票代码" value={code} onChange={e => setCode(e.target.value)} style={{ width: 150 }} /></Col>
