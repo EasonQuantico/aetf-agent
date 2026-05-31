@@ -20,45 +20,67 @@ _etf_pool = ETFPool(_config, _rate_limiter)
 _stock_pool = StockPool(_config, _rate_limiter)
 
 
-def _score_item(item: dict, scorer) -> dict:
-    """对单个数据项进行评分"""
+def _score_item(item: dict) -> dict:
+    """快速评分 - 基于涨跌幅、换手率等指标计算"""
     try:
-        from core.data.schema import ETFState, BasicInfo, MarketData, ValuationData
+        change_pct = float(item.get("change_pct", 0) or 0)
+        turnover = float(item.get("turnover_rate", 0) or 0)
+        volume = float(item.get("volume_amount", 0) or 0)
 
-        state = ETFState(
-            basic_info=BasicInfo(
-                code=str(item.get("code", "")),
-                name=str(item.get("name", "")),
-                industry=str(item.get("industry", "")),
-            ),
-            market_data=MarketData(
-                current_price=item.get("close") or item.get("current_price"),
-                change_pct=item.get("change_pct"),
-                volume=item.get("volume"),
-                amount=item.get("volume_amount") or item.get("amount"),
-                turn_over_rate=item.get("turnover_rate"),
-            ),
-            valuation_data=ValuationData(
-                pe_ttm=item.get("pe_ttm"),
-                pb=item.get("pb"),
-            ),
-        )
+        # 动量评分 (0-5): 涨跌幅映射
+        if change_pct >= 5:
+            momentum_score = 4.5
+        elif change_pct >= 3:
+            momentum_score = 4.0
+        elif change_pct >= 1:
+            momentum_score = 3.5
+        elif change_pct >= 0:
+            momentum_score = 3.0
+        elif change_pct >= -1:
+            momentum_score = 2.5
+        elif change_pct >= -3:
+            momentum_score = 2.0
+        elif change_pct >= -5:
+            momentum_score = 1.5
+        else:
+            momentum_score = 1.0
 
-        scored_state = scorer.score(state)
+        # 流动性评分 (0-5): 换手率映射
+        if turnover >= 5:
+            liquidity_score = 4.5
+        elif turnover >= 2:
+            liquidity_score = 4.0
+        elif turnover >= 1:
+            liquidity_score = 3.5
+        elif turnover >= 0.5:
+            liquidity_score = 3.0
+        elif turnover >= 0.2:
+            liquidity_score = 2.5
+        else:
+            liquidity_score = 2.0
+
+        # 综合评分 = 动量 * 0.6 + 流动性 * 0.4
+        final_score = round(momentum_score * 0.6 + liquidity_score * 0.4, 2)
+
+        # 推荐
+        if final_score >= 3.5:
+            recommendation = "buy"
+        elif final_score >= 2.5:
+            recommendation = "hold"
+        else:
+            recommendation = "sell"
 
         return {
-            "quant_score": scored_state.score.quant_factor_score,
-            "agent_score": scored_state.score.agent_opinion_score,
-            "sentiment_score": scored_state.score.sentiment_adjust,
-            "final_score": scored_state.score.final_score,
-            "recommendation": scored_state.score.recommendation.value if scored_state.score.recommendation else "hold",
+            "momentum_score": momentum_score,
+            "liquidity_score": liquidity_score,
+            "final_score": final_score,
+            "recommendation": recommendation,
         }
     except Exception as e:
         logger.debug(f"Scoring failed for {item.get('code')}: {e}")
         return {
-            "quant_score": None,
-            "agent_score": None,
-            "sentiment_score": None,
+            "momentum_score": None,
+            "liquidity_score": None,
             "final_score": None,
             "recommendation": "hold",
         }
@@ -70,12 +92,8 @@ async def score_pool(
     n: int = Query(100, description="Number of ETFs (for type=etf)"),
     min_repeat: int = Query(3, description="Min repeat count (for type=stock)"),
 ):
-    """Score all items in a data pool using QuickScorer."""
+    """Score all items in a data pool."""
     try:
-        from core.scoring.quick_scorer import get_quick_scorer
-
-        scorer = get_quick_scorer()
-
         if type == "etf":
             df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
         elif type == "stock":
@@ -90,14 +108,9 @@ async def score_pool(
 
         items = df.to_dict(orient="records")
 
-        # 对每个项目进行评分（在线程池中运行避免阻塞）
-        def score_all():
-            for item in items:
-                score_result = _score_item(item, scorer)
-                item["score"] = score_result
-            return items
-
-        items = await asyncio.to_thread(score_all)
+        # 对每个项目进行快速评分
+        for item in items:
+            item["score"] = _score_item(item)
 
         # Industry distribution
         industry_counts = {}
