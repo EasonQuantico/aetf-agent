@@ -18,6 +18,40 @@ from core.explain.enhancer import BuffettSkillEnhancer, MungerSkillEnhancer
 router = APIRouter(prefix="/agent", tags=["Agent分析"])
 
 
+def _get_industry_by_code(code: str) -> str:
+    """根据股票代码推断行业（简单映射）"""
+    code = str(code).strip().zfill(6)
+    # 常见行业代码映射
+    industry_map = {
+        # 银行
+        "601398": "银行", "601939": "银行", "601288": "银行", "601328": "银行",
+        "600036": "银行", "600016": "银行", "600000": "银行", "000001": "银行",
+        "002142": "银行", "601166": "银行", "601818": "银行", "601988": "银行",
+        # 白酒/食品
+        "600519": "白酒", "000858": "白酒", "000568": "白酒", "600809": "白酒",
+        "002304": "白酒", "603369": "白酒", "000799": "白酒",
+        # 新能源
+        "300750": "新能源", "002594": "新能源", "601012": "新能源", "600438": "新能源",
+        # 医药
+        "600276": "医药", "000538": "医药", "300015": "医药", "300122": "医药",
+        # 保险
+        "601318": "保险", "601628": "保险", "601601": "保险",
+        # 券商
+        "601211": "券商", "600030": "券商", "601688": "券商", "000776": "券商",
+        # 地产
+        "000002": "房地产", "001979": "房地产", "600048": "房地产",
+        # 石油石化
+        "601857": "石油石化", "600028": "石油石化",
+        # 科技/半导体
+        "002415": "科技", "603986": "半导体", "688981": "半导体",
+        # 汽车
+        "600104": "汽车", "000625": "汽车", "601238": "汽车",
+        # 家电
+        "000651": "家电", "000333": "家电", "600690": "家电",
+    }
+    return industry_map.get(code, "")
+
+
 @router.post("/run", summary="运行Agent分析")
 async def run_analysis(
     code: str = Query(..., description="ETF代码"),
@@ -100,6 +134,37 @@ async def batch_analysis(
             results.append({"code": code, "error": str(e)})
 
     return {"total": len(results), "results": results}
+
+
+def _fetch_tencent_kline(code: str):
+    """从腾讯API获取K线数据（备用来源）"""
+    import requests
+    import pandas as pd
+
+    code = str(code).strip().zfill(6)
+    # 判断市场前缀
+    if code.startswith(('6', '5')):
+        symbol = f"sh{code}"
+    else:
+        symbol = f"sz{code}"
+
+    url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,2025-01-01,2026-12-31,250,qfq"
+    r = requests.get(url, timeout=15)
+    data = r.json()
+
+    if 'data' not in data or symbol not in data['data']:
+        return pd.DataFrame()
+
+    kline = data['data'][symbol].get('day', []) or data['data'][symbol].get('qfqday', [])
+    if not kline:
+        return pd.DataFrame()
+
+    # 格式: [date, open, close, high, low, volume]
+    df = pd.DataFrame(kline, columns=['date', 'open', 'close', 'high', 'low', 'volume'])
+    for col in ['open', 'close', 'high', 'low', 'volume']:
+        df[col] = pd.to_numeric(df[col], errors='coerce')
+
+    return df
 
 
 def _calculate_technical_indicators(hist_df) -> dict:
@@ -233,6 +298,31 @@ async def analyze_stock(
         if not quote:
             raise HTTPException(404, f"Stock {code} not found")
 
+        # 1.5 获取行业信息（多源尝试）
+        industry = quote.get("industry", "")
+        if not industry:
+            # 尝试从akshare获取
+            try:
+                import akshare as ak
+                info = await asyncio.to_thread(
+                    provider._call_with_timeout,
+                    ak.stock_individual_info_em, symbol=code, _timeout=10
+                )
+                if info is not None and not info.empty:
+                    for _, row in info.iterrows():
+                        key = str(row.iloc[0]).strip()
+                        if "行业" in key:
+                            industry = str(row.iloc[1])
+                            break
+            except Exception:
+                pass
+
+            # 如果还是没有，使用行业代码映射
+            if not industry:
+                industry = _get_industry_by_code(code)
+
+        quote["industry"] = industry
+
         # 2. 获取历史K线（用于计算技术指标和风险指标）
         hist_df = None
         try:
@@ -242,7 +332,14 @@ async def analyze_stock(
                 end_date=pd.Timestamp.now().strftime("%Y%m%d")
             )
         except Exception as e:
-            logger.warning(f"获取历史K线失败: {e}")
+            logger.warning(f"akshare历史K线失败: {e}")
+
+        # 如果akshare失败，尝试腾讯API
+        if hist_df is None or hist_df.empty:
+            try:
+                hist_df = await asyncio.to_thread(_fetch_tencent_kline, code)
+            except Exception as e:
+                logger.warning(f"腾讯K线也失败: {e}")
 
         # 3. 获取资金流向
         fund_flow = None
