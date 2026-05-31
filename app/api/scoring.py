@@ -97,7 +97,8 @@ async def score_pool(
         if type == "etf":
             df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
         elif type == "stock":
-            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=n, force_refresh=False)
+            # 使用固定的100只ETF（确保命中缓存）
+            etf_df = await asyncio.to_thread(_etf_pool.fetch_top_etfs, n=100, force_refresh=False)
             if etf_df.empty:
                 raise HTTPException(500, detail="无法获取ETF数据池")
             codes = etf_df["code"].tolist()
