@@ -1,6 +1,7 @@
 """Agent 分析接口
 
 /agent/run - 运行 Agent 分析
+/agent/stock - 个股深度分析
 """
 
 import asyncio
@@ -22,21 +23,13 @@ async def run_analysis(
     code: str = Query(..., description="ETF代码"),
     enrich: bool = Query(True, description="是否运行解释增强"),
 ):
-    """运行完整 Agent 分析流程
-
-    数据获取 → Agent 并行分析 → 评分 → 汇总 → 解释增强
-    """
+    """运行完整 Agent 分析流程"""
     try:
         provider = get_data_provider()
         preprocessor = get_preprocessor()
         workflow = get_workflow()
 
-        # 1. 获取实时行情
         spot_df = provider.get_etf_spot()
-        if spot_df.empty:
-            raise HTTPException(status_code=503, detail="数据源暂时不可用")
-
-        # 查找目标 ETF
         row = spot_df[spot_df["code"] == code]
         if row.empty:
             raise HTTPException(status_code=404, detail=f"ETF {code} 不存在")
@@ -44,37 +37,24 @@ async def run_analysis(
         row_data = row.iloc[0]
         name = str(row_data.get("name", ""))
 
-        # 2. 构建基础 ETFState
         state = preprocessor.build_etf_state_from_spot(code, name, row_data)
-
-        # 3. 丰富数据（技术指标、风险、资金、新闻）
         state = preprocessor.enrich_etf_state(state)
-
-        # 4. 运行 Agent 分析工作流
         state = await workflow.run(state)
 
-        # 5. 解释增强
-        enhancement = {}
+        result = {"etf_state": state.model_dump(), "enhancement": {}}
+
         if enrich:
             try:
                 buffett_enhancer = BuffettSkillEnhancer()
                 munger_enhancer = MungerSkillEnhancer()
-
-                buffett_result = await buffett_enhancer.enhance(state)
-                munger_result = await munger_enhancer.enhance(state)
-
-                enhancement = {
-                    "buffett_skill": buffett_result,
-                    "munger_skill": munger_result,
-                }
+                enhancement = {}
+                enhancement["buffett"] = await buffett_enhancer.enhance(state)
+                enhancement["munger"] = await munger_enhancer.enhance(state)
+                result["enhancement"] = enhancement
             except Exception as e:
-                logger.error(f"解释增强失败: {e}")
-                enhancement = {"error": str(e)}
+                logger.warning(f"解释增强失败: {e}")
 
-        return {
-            "etf_state": state.model_dump(),
-            "enhancement": enhancement,
-        }
+        return result
 
     except HTTPException:
         raise
@@ -89,8 +69,6 @@ async def batch_analysis(
     enrich: bool = Query(False, description="是否运行解释增强（批量建议关闭）"),
 ):
     """批量运行 Agent 分析"""
-    import asyncio
-
     results = []
     workflow = get_workflow()
     provider = get_data_provider()
@@ -124,44 +102,216 @@ async def batch_analysis(
     return {"total": len(results), "results": results}
 
 
+def _calculate_technical_indicators(hist_df) -> dict:
+    """从历史数据计算技术指标"""
+    import pandas as pd
+    import numpy as np
+
+    if hist_df is None or hist_df.empty or len(hist_df) < 20:
+        return {}
+
+    close = hist_df["close"].astype(float)
+    high = hist_df["high"].astype(float) if "high" in hist_df.columns else close
+    low = hist_df["low"].astype(float) if "low" in hist_df.columns else close
+
+    result = {}
+
+    # MA均线
+    result["ma5"] = round(float(close.rolling(5).mean().iloc[-1]), 4) if len(close) >= 5 else None
+    result["ma10"] = round(float(close.rolling(10).mean().iloc[-1]), 4) if len(close) >= 10 else None
+    result["ma20"] = round(float(close.rolling(20).mean().iloc[-1]), 4) if len(close) >= 20 else None
+    result["ma60"] = round(float(close.rolling(60).mean().iloc[-1]), 4) if len(close) >= 60 else None
+
+    # RSI(14)
+    if len(close) >= 15:
+        delta = close.diff()
+        gain = delta.where(delta > 0, 0).rolling(14).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
+        rs = gain / loss.replace(0, np.nan)
+        rsi = 100 - (100 / (1 + rs))
+        result["rsi_14"] = round(float(rsi.iloc[-1]), 2) if not pd.isna(rsi.iloc[-1]) else None
+
+    # MACD
+    if len(close) >= 26:
+        ema12 = close.ewm(span=12).mean()
+        ema26 = close.ewm(span=26).mean()
+        dif = ema12 - ema26
+        dea = dif.ewm(span=9).mean()
+        macd_hist = (dif - dea) * 2
+        result["macd_hist"] = round(float(macd_hist.iloc[-1]), 4)
+        if dif.iloc[-1] > dea.iloc[-1] and dif.iloc[-2] <= dea.iloc[-2]:
+            result["macd"] = "bullish"
+        elif dif.iloc[-1] < dea.iloc[-1] and dif.iloc[-2] >= dea.iloc[-2]:
+            result["macd"] = "bearish"
+        else:
+            result["macd"] = "neutral"
+
+    # 布林带
+    if len(close) >= 20:
+        ma20 = close.rolling(20).mean()
+        std20 = close.rolling(20).std()
+        result["boll_upper"] = round(float(ma20.iloc[-1] + 2 * std20.iloc[-1]), 4)
+        result["boll_lower"] = round(float(ma20.iloc[-1] - 2 * std20.iloc[-1]), 4)
+
+    # ATR(14)
+    if len(close) >= 15 and "high" in hist_df.columns and "low" in hist_df.columns:
+        tr = pd.concat([
+            high - low,
+            (high - close.shift()).abs(),
+            (low - close.shift()).abs()
+        ], axis=1).max(axis=1)
+        result["atr"] = round(float(tr.rolling(14).mean().iloc[-1]), 4)
+
+    return result
+
+
+def _calculate_risk_metrics(hist_df, quote: dict) -> dict:
+    """从历史数据计算风险指标"""
+    import pandas as pd
+    import numpy as np
+
+    if hist_df is None or hist_df.empty or len(hist_df) < 20:
+        return {}
+
+    close = hist_df["close"].astype(float)
+    returns = close.pct_change().dropna()
+
+    result = {}
+
+    # 波动率
+    if len(returns) >= 30:
+        result["volatility_30d"] = round(float(returns.tail(30).std() * np.sqrt(252) * 100), 4)
+    if len(returns) >= 60:
+        result["volatility_60d"] = round(float(returns.tail(60).std() * np.sqrt(252) * 100), 4)
+
+    # 最大回撤
+    if len(close) >= 60:
+        cummax = close.cummax()
+        drawdown = (close - cummax) / cummax
+        result["max_drawdown_1y"] = round(float(drawdown.min() * 100), 4)
+
+    # 流动性评分（基于换手率）
+    turnover = quote.get("turn_over_rate") or quote.get("turnover_rate")
+    if turnover is not None:
+        turnover = float(turnover)
+        if turnover > 5:
+            result["liquidity_score"] = 5.0
+        elif turnover > 2:
+            result["liquidity_score"] = 4.0
+        elif turnover > 1:
+            result["liquidity_score"] = 3.0
+        elif turnover > 0.5:
+            result["liquidity_score"] = 2.0
+        else:
+            result["liquidity_score"] = 1.0
+
+    # VaR(95%)
+    if len(returns) >= 30:
+        result["var_95"] = round(float(np.percentile(returns.tail(30), 5) * 100), 4)
+
+    return result
+
+
 @router.post("/stock", summary="个股深度分析")
 async def analyze_stock(
     code: str = Query(..., description="Stock code (e.g., 600519)"),
 ):
     """Deep analysis of individual stock using Buffett + Munger agents."""
     try:
-        import asyncio
-        from core.data.schema import BasicInfo, MarketData, ValuationData
+        from core.data.schema import (
+            BasicInfo, MarketData, ValuationData,
+            CapitalFlow, TechnicalIndicators, RiskMetrics
+        )
         from core.agents.hybrid.buffett_agent import BuffettAgent
         from core.agents.hybrid.munger_agent import MungerAgent
+        import pandas as pd
 
         provider = get_data_provider()
 
-        # Get stock quote (run in thread to avoid blocking)
+        # 1. 获取实时行情
         quote = await asyncio.to_thread(provider.get_stock_quote, code)
         if not quote:
             raise HTTPException(404, f"Stock {code} not found")
 
-        # Build ETFState for agents
+        # 2. 获取历史K线（用于计算技术指标和风险指标）
+        hist_df = await asyncio.to_thread(
+            provider.get_stock_hist, code,
+            start_date=(pd.Timestamp.now() - pd.Timedelta(days=365)).strftime("%Y%m%d"),
+            end_date=pd.Timestamp.now().strftime("%Y%m%d")
+        )
+
+        # 3. 获取资金流向
+        fund_flow = await asyncio.to_thread(provider.get_stock_fund_flow_summary, code)
+
+        # 4. 计算技术指标
+        tech_indicators = _calculate_technical_indicators(hist_df)
+
+        # 5. 计算风险指标
+        risk_metrics = _calculate_risk_metrics(hist_df, quote)
+
+        # 6. 构建完整的 ETFState
+        # 从行情数据中提取更多信息
+        market_cap = quote.get("total_mv") or quote.get("market_cap")
+        if market_cap:
+            try:
+                market_cap = float(market_cap) / 1e8 if float(market_cap) > 1e6 else float(market_cap)
+            except:
+                market_cap = None
+
         state = ETFState(
             basic_info=BasicInfo(
                 code=code,
                 name=quote.get("name", ""),
                 industry=quote.get("industry", ""),
+                market_cap=market_cap,
             ),
             market_data=MarketData(
                 current_price=quote.get("current_price"),
+                open=quote.get("open"),
+                high=quote.get("high"),
+                low=quote.get("low"),
+                close=quote.get("close"),
                 change_pct=quote.get("change_pct"),
+                change_amt=quote.get("change_amt"),
                 volume=quote.get("volume"),
                 amount=quote.get("amount"),
+                turn_over_rate=quote.get("turn_over_rate") or quote.get("turnover_rate"),
+                volume_ratio=quote.get("volume_ratio"),
             ),
             valuation_data=ValuationData(
                 pe_ttm=quote.get("pe_ttm"),
                 pb=quote.get("pb"),
+                ps=quote.get("ps"),
+                total_mv=quote.get("total_mv"),
+                circ_mv=quote.get("circ_mv"),
+            ),
+            capital_flow=CapitalFlow(
+                main_net_inflow=fund_flow.get("main_net") if fund_flow else None,
+                super_large_net=fund_flow.get("inflow") if fund_flow else None,
+                large_net=fund_flow.get("outflow") if fund_flow else None,
+            ),
+            technical_indicators=TechnicalIndicators(
+                ma5=tech_indicators.get("ma5"),
+                ma10=tech_indicators.get("ma10"),
+                ma20=tech_indicators.get("ma20"),
+                ma60=tech_indicators.get("ma60"),
+                rsi_14=tech_indicators.get("rsi_14"),
+                macd=tech_indicators.get("macd"),
+                macd_hist=tech_indicators.get("macd_hist"),
+                atr=tech_indicators.get("atr"),
+                boll_upper=tech_indicators.get("boll_upper"),
+                boll_lower=tech_indicators.get("boll_lower"),
+            ),
+            risk_metrics=RiskMetrics(
+                volatility_30d=risk_metrics.get("volatility_30d"),
+                volatility_60d=risk_metrics.get("volatility_60d"),
+                max_drawdown_1y=risk_metrics.get("max_drawdown_1y"),
+                liquidity_score=risk_metrics.get("liquidity_score"),
+                var_95=risk_metrics.get("var_95"),
             ),
         )
 
-        # Run agents in parallel
+        # 7. 运行 Agent 分析
         buffett = BuffettAgent()
         munger = MungerAgent()
 
@@ -170,7 +320,7 @@ async def analyze_stock(
             munger.analyze(state),
         )
 
-        # Compute combined recommendation
+        # 8. 计算综合建议
         signals = [buffett_signal, munger_signal]
         avg_confidence = sum(s.confidence for s in signals) / len(signals)
 
@@ -193,7 +343,12 @@ async def analyze_stock(
                 "pe_ttm": quote.get("pe_ttm"),
                 "pb": quote.get("pb"),
                 "industry": quote.get("industry", ""),
+                "market_cap": market_cap,
+                "turnover_rate": quote.get("turn_over_rate") or quote.get("turnover_rate"),
             },
+            "technical": tech_indicators,
+            "risk": risk_metrics,
+            "fund_flow": fund_flow,
             "buffett": {
                 "signal": buffett_signal.signal.value,
                 "confidence": buffett_signal.confidence,

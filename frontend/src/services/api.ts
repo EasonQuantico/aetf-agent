@@ -88,7 +88,33 @@ export interface StockAnalysisResult {
     pe_ttm: number;
     pb: number;
     industry: string;
+    market_cap: number | null;
+    turnover_rate: number | null;
   };
+  technical: {
+    ma5: number | null;
+    ma10: number | null;
+    ma20: number | null;
+    ma60: number | null;
+    rsi_14: number | null;
+    macd: string | null;
+    macd_hist: number | null;
+    boll_upper: number | null;
+    boll_lower: number | null;
+    atr: number | null;
+  };
+  risk: {
+    volatility_30d: number | null;
+    volatility_60d: number | null;
+    max_drawdown_1y: number | null;
+    liquidity_score: number | null;
+    var_95: number | null;
+  };
+  fund_flow: {
+    main_net: number | null;
+    inflow: number | null;
+    outflow: number | null;
+  } | null;
   buffett: {
     signal: string;
     confidence: number;
