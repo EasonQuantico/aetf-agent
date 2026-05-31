@@ -31,7 +31,7 @@ export default function Pool() {
   const fetchStock = async () => {
     setStockLoading(true);
     try {
-      const res = await poolApi.getStockPool(stockMinRepeat);
+      const res = await poolApi.getStockPool(stockMinRepeat, etfCount);
       setStockData(res.data.items);
     } catch {
       message.error('获取个股数据池失败');
@@ -86,7 +86,7 @@ export default function Pool() {
       }
       // Then refresh stock pool (slow, may timeout)
       try {
-        const stockRes = await poolApi.getStockPool(stockMinRepeat, true);
+        const stockRes = await poolApi.getStockPool(stockMinRepeat, etfCount, true);
         setStockData(stockRes.data.items);
         stockOk = true;
       } catch {
