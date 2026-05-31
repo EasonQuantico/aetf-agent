@@ -6,18 +6,10 @@ from datetime import datetime
 from typing import Optional
 from loguru import logger
 
-from core.data.pool.config import PoolConfig
-from core.data.pool.rate_limiter import RateLimiter
-from core.data.pool.etf_pool import ETFPool
-from core.data.pool.stock_pool import StockPool
-
 router = APIRouter(prefix="/scoring", tags=["评分分析"])
 
-# Shared instances
-_config = PoolConfig()
-_rate_limiter = RateLimiter(calls_per_second=1.5, burst_size=3)
-_etf_pool = ETFPool(_config, _rate_limiter)
-_stock_pool = StockPool(_config, _rate_limiter)
+# Import shared instances from pool API to share cache
+from app.api.pool import _etf_pool, _stock_pool
 
 
 def _score_item(item: dict) -> dict:
