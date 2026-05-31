@@ -234,20 +234,28 @@ async def analyze_stock(
             raise HTTPException(404, f"Stock {code} not found")
 
         # 2. 获取历史K线（用于计算技术指标和风险指标）
-        hist_df = await asyncio.to_thread(
-            provider.get_stock_hist, code,
-            start_date=(pd.Timestamp.now() - pd.Timedelta(days=365)).strftime("%Y%m%d"),
-            end_date=pd.Timestamp.now().strftime("%Y%m%d")
-        )
+        hist_df = None
+        try:
+            hist_df = await asyncio.to_thread(
+                provider.get_stock_hist, code,
+                start_date=(pd.Timestamp.now() - pd.Timedelta(days=365)).strftime("%Y%m%d"),
+                end_date=pd.Timestamp.now().strftime("%Y%m%d")
+            )
+        except Exception as e:
+            logger.warning(f"获取历史K线失败: {e}")
 
         # 3. 获取资金流向
-        fund_flow = await asyncio.to_thread(provider.get_stock_fund_flow_summary, code)
+        fund_flow = None
+        try:
+            fund_flow = await asyncio.to_thread(provider.get_stock_fund_flow_summary, code)
+        except Exception as e:
+            logger.warning(f"获取资金流向失败: {e}")
 
         # 4. 计算技术指标
-        tech_indicators = _calculate_technical_indicators(hist_df)
+        tech_indicators = _calculate_technical_indicators(hist_df) if hist_df is not None and not hist_df.empty else {}
 
         # 5. 计算风险指标
-        risk_metrics = _calculate_risk_metrics(hist_df, quote)
+        risk_metrics = _calculate_risk_metrics(hist_df, quote) if hist_df is not None and not hist_df.empty else {}
 
         # 6. 构建完整的 ETFState
         # 从行情数据中提取更多信息
