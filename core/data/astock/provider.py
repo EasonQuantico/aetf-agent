@@ -406,6 +406,43 @@ class AStockDataProvider:
         - 港股（5位代码，如 01810、00700）
         - 股票名称（如"招商银行"、"中芯国际"）
         """
+        # 快速验证代码格式
+        code_raw = str(code).strip()
+        if not code_raw:
+            return {}
+
+        # 去掉市场前缀
+        clean = code_raw
+        if clean.startswith(("sz", "sh", "SZ", "SH")):
+            clean = clean[2:]
+        clean = clean.strip()
+
+        # 如果输入是名称，尝试搜索
+        if not clean.isdigit():
+            logger.info(f"输入不是数字代码，尝试通过名称搜索: {clean}")
+            searched_code = self._search_stock_by_name(clean)
+            if searched_code:
+                clean = searched_code
+            else:
+                logger.warning(f"名称搜索失败: {clean}")
+                return {}
+
+        # 验证代码格式
+        if len(clean) < 5 or len(clean) > 6:
+            logger.warning(f"无效的股票代码格式: {clean}")
+            return {}
+
+        # 港股（5位数字）
+        if len(clean) == 5 and clean.isdigit():
+            return self._get_hk_quote(clean)
+
+        # A股/ETF（6位数字）
+        code = clean.zfill(6)
+
+        # 快速检查：A股代码必须以0/3/6开头
+        if not code.startswith(('0', '3', '6')):
+            logger.warning(f"无效的A股代码: {code}")
+            return {}
         # 预加载缓存优先（从全量行情中过滤单只）
         _store = self._get_prefetch_store()
         if _store is not None:
@@ -467,7 +504,7 @@ class AStockDataProvider:
 
         # 方案2: 新浪数据源（akshare stock_zh_a_spot，可能被封）
         try:
-            df = self._call_with_timeout(ak.stock_zh_a_spot, _timeout=60)
+            df = self._call_with_timeout(ak.stock_zh_a_spot, _timeout=15)
             if df is not None and not df.empty:
                 code_col = "代码" if "代码" in df.columns else "code"
                 df[code_col] = df[code_col].astype(str).str.strip()
