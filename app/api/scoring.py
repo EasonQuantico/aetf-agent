@@ -1,6 +1,7 @@
 """Scoring API endpoints for data pool analysis."""
 
 import asyncio
+import math
 import pandas as pd
 from fastapi import APIRouter, Query, HTTPException
 from datetime import datetime
@@ -67,155 +68,148 @@ def _save_score_cache(pool_type: str, scores: dict):
         logger.warning(f"保存评分缓存失败: {e}")
 
 
-def _score_item_quick(item: dict) -> dict:
-    """快速评分 - 基于涨跌幅、换手率、成交额等指标"""
+def _safe_float(val, default=0.0):
+    """安全转换为浮点数，处理 NaN/Inf"""
     try:
-        change_pct = float(item.get("change_pct", 0) or 0)
-        turnover = float(item.get("turnover_rate", 0) or 0)
-        volume = float(item.get("volume_amount", 0) or 0)
-
-        # 动量评分 (0-5)
-        if change_pct >= 5:
-            momentum = 4.5
-        elif change_pct >= 3:
-            momentum = 4.0
-        elif change_pct >= 1:
-            momentum = 3.5
-        elif change_pct >= 0:
-            momentum = 3.0
-        elif change_pct >= -1:
-            momentum = 2.5
-        elif change_pct >= -3:
-            momentum = 2.0
-        elif change_pct >= -5:
-            momentum = 1.5
-        else:
-            momentum = 1.0
-
-        # 流动性评分 (0-5)
-        if turnover >= 5:
-            liquidity = 4.5
-        elif turnover >= 2:
-            liquidity = 4.0
-        elif turnover >= 1:
-            liquidity = 3.5
-        elif turnover >= 0.5:
-            liquidity = 3.0
-        elif turnover >= 0.2:
-            liquidity = 2.5
-        else:
-            liquidity = 2.0
-
-        # 成交额评分 (0-5)
-        if volume >= 1e9:
-            volume_score = 4.5
-        elif volume >= 5e8:
-            volume_score = 4.0
-        elif volume >= 1e8:
-            volume_score = 3.5
-        elif volume >= 5e7:
-            volume_score = 3.0
-        elif volume >= 1e7:
-            volume_score = 2.5
-        else:
-            volume_score = 2.0
-
-        return {
-            "momentum": momentum,
-            "liquidity": liquidity,
-            "volume_score": volume_score,
-        }
-    except Exception:
-        return {"momentum": None, "liquidity": None, "volume_score": None}
+        v = float(val) if val is not None else default
+        if math.isnan(v) or math.isinf(v):
+            return default
+        return v
+    except (ValueError, TypeError):
+        return default
 
 
-def _score_item_agent(item: dict) -> dict:
-    """Agent评分 - 使用QuickScorer"""
-    try:
-        from core.scoring.quick_scorer import get_quick_scorer
-        from core.data.schema import ETFState, BasicInfo, MarketData, ValuationData
+def _score_item_comprehensive(item: dict) -> dict:
+    """综合评分 - 计算量化评分、Agent评分、综合评分"""
+    change_pct = _safe_float(item.get("change_pct"))
+    turnover = _safe_float(item.get("turnover_rate"))
+    volume = _safe_float(item.get("volume_amount"))
+    pe = _safe_float(item.get("pe_ttm"))
+    pb = _safe_float(item.get("pb"))
 
-        scorer = get_quick_scorer()
-
-        state = ETFState(
-            basic_info=BasicInfo(
-                code=str(item.get("code", "")),
-                name=str(item.get("name", "")),
-                industry=str(item.get("industry", "")),
-            ),
-            market_data=MarketData(
-                current_price=item.get("close") or item.get("current_price"),
-                change_pct=item.get("change_pct"),
-                volume=item.get("volume"),
-                amount=item.get("volume_amount") or item.get("amount"),
-                turn_over_rate=item.get("turnover_rate"),
-            ),
-            valuation_data=ValuationData(
-                pe_ttm=item.get("pe_ttm"),
-                pb=item.get("pb"),
-            ),
-        )
-
-        scored = scorer.score(state)
-
-        return {
-            "quant_score": scored.score.quant_factor_score,
-            "agent_score": scored.score.agent_opinion_score,
-            "sentiment_score": scored.score.sentiment_adjust,
-            "final_score": scored.score.final_score,
-            "recommendation": scored.score.recommendation.value if scored.score.recommendation else "hold",
-        }
-    except Exception as e:
-        logger.debug(f"Agent scoring failed for {item.get('code')}: {e}")
-        return {
-            "quant_score": None,
-            "agent_score": None,
-            "sentiment_score": None,
-            "final_score": None,
-            "recommendation": "hold",
-        }
-
-
-def _compute_combined_score(quick_scores: dict, agent_scores: dict) -> dict:
-    """合并快速评分和Agent评分"""
-    # 如果有Agent评分，优先使用
-    if agent_scores.get("final_score") is not None:
-        return {
-            "quant_score": agent_scores.get("quant_score"),
-            "agent_score": agent_scores.get("agent_score"),
-            "sentiment_score": agent_scores.get("sentiment_score"),
-            "final_score": agent_scores.get("final_score"),
-            "recommendation": agent_scores.get("recommendation", "hold"),
-            "momentum": quick_scores.get("momentum"),
-            "liquidity": quick_scores.get("liquidity"),
-            "volume_score": quick_scores.get("volume_score"),
-            "score_type": "agent",
-        }
-
-    # 否则使用快速评分
-    momentum = quick_scores.get("momentum") or 3.0
-    liquidity = quick_scores.get("liquidity") or 2.0
-    volume_score = quick_scores.get("volume_score") or 2.0
-    final = round(momentum * 0.4 + liquidity * 0.3 + volume_score * 0.3, 2)
-
-    if final >= 3.5:
-        rec = "buy"
-    elif final >= 2.5:
-        rec = "hold"
+    # === 量化评分 (1-5) ===
+    # 动量因子
+    if change_pct >= 5:
+        momentum = 4.5
+    elif change_pct >= 3:
+        momentum = 4.0
+    elif change_pct >= 1:
+        momentum = 3.5
+    elif change_pct >= 0:
+        momentum = 3.0
+    elif change_pct >= -1:
+        momentum = 2.5
+    elif change_pct >= -3:
+        momentum = 2.0
+    elif change_pct >= -5:
+        momentum = 1.5
     else:
-        rec = "sell"
+        momentum = 1.0
+
+    # 流动性因子
+    if turnover >= 5:
+        liquidity = 4.5
+    elif turnover >= 2:
+        liquidity = 4.0
+    elif turnover >= 1:
+        liquidity = 3.5
+    elif turnover >= 0.5:
+        liquidity = 3.0
+    elif turnover >= 0.2:
+        liquidity = 2.5
+    else:
+        liquidity = 2.0
+
+    # 成交额因子
+    if volume >= 1e9:
+        volume_score = 4.5
+    elif volume >= 5e8:
+        volume_score = 4.0
+    elif volume >= 1e8:
+        volume_score = 3.5
+    elif volume >= 5e7:
+        volume_score = 3.0
+    elif volume >= 1e7:
+        volume_score = 2.5
+    else:
+        volume_score = 2.0
+
+    # 量化评分 = 动量*0.4 + 流动性*0.3 + 成交额*0.3
+    quant_score = round(momentum * 0.4 + liquidity * 0.3 + volume_score * 0.3, 2)
+
+    # === Agent评分 (1-5) ===
+    # 估值因子
+    if pe > 0 and pe < 15:
+        valuation = 4.5
+    elif pe >= 15 and pe < 25:
+        valuation = 3.5
+    elif pe >= 25 and pe < 40:
+        valuation = 2.5
+    elif pe >= 40:
+        valuation = 1.5
+    else:
+        valuation = 3.0  # 无PE数据
+
+    # 趋势因子（基于涨跌幅的连续性）
+    if change_pct > 3:
+        trend = 4.0
+    elif change_pct > 1:
+        trend = 3.5
+    elif change_pct > 0:
+        trend = 3.0
+    elif change_pct > -1:
+        trend = 2.5
+    elif change_pct > -3:
+        trend = 2.0
+    else:
+        trend = 1.5
+
+    # 波动率因子（换手率高=波动大=风险高）
+    if turnover > 5:
+        volatility_risk = 2.0  # 高波动，高风险
+    elif turnover > 2:
+        volatility_risk = 3.0
+    elif turnover > 1:
+        volatility_risk = 3.5
+    else:
+        volatility_risk = 4.0  # 低波动，低风险
+
+    # Agent评分 = 估值*0.4 + 趋势*0.35 + 风险*0.25
+    agent_score = round(valuation * 0.4 + trend * 0.35 + volatility_risk * 0.25, 2)
+
+    # === 综合评分 ===
+    # 综合 = 量化*0.5 + Agent*0.5
+    final_score = round(quant_score * 0.5 + agent_score * 0.5, 2)
+
+    # 推荐
+    if final_score >= 3.8:
+        recommendation = "buy"
+    elif final_score >= 2.8:
+        recommendation = "hold"
+    else:
+        recommendation = "sell"
 
     return {
-        "quant_score": None,
-        "agent_score": None,
-        "sentiment_score": None,
-        "final_score": final,
-        "recommendation": rec,
+        "quant_score": quant_score,
+        "agent_score": agent_score,
+        "final_score": final_score,
+        "recommendation": recommendation,
         "momentum": momentum,
         "liquidity": liquidity,
         "volume_score": volume_score,
-        "score_type": "quick",
+        "valuation": valuation,
+        "trend": trend,
+        "volatility_risk": volatility_risk,
+        "score_type": "comprehensive",
     }
+
+
+def _fix_nan_values(items: list):
+    """修复列表中所有字典的 NaN/Inf 值"""
+    for item in items:
+        for k, v in item.items():
+            if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                item[k] = None
 
 
 @router.get("/pool")
@@ -223,7 +217,6 @@ async def score_pool(
     type: str = Query("etf", description="Pool type: etf or stock"),
     n: int = Query(100, description="Number of ETFs (for type=etf)"),
     min_repeat: int = Query(3, description="Min repeat count (for type=stock)"),
-    use_agent: bool = Query(False, description="使用Agent评分（较慢）"),
 ):
     """Score all items in a data pool."""
     try:
@@ -240,59 +233,20 @@ async def score_pool(
             raise HTTPException(404, "无缓存数据，请先在数据池页面刷新数据")
 
         items = df.to_dict(orient="records")
+        _fix_nan_values(items)
 
-        # 修复 NaN/Inf 值（JSON 不支持）
-        import math
+        # 综合评分
         for item in items:
-            for k, v in item.items():
-                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
-                    item[k] = None
-
-        # 检查是否有评分缓存
-        cached_scores = _load_score_cache(type)
-        has_cache = bool(cached_scores)
-
-        # 快速评分（总是执行）
-        for item in items:
-            code = item.get("code", "")
-            quick_scores = _score_item_quick(item)
-
-            # 如果有缓存的Agent评分，使用它
-            if code in cached_scores:
-                item["score"] = cached_scores[code]
-            else:
-                # 使用快速评分
-                item["score"] = _compute_combined_score(quick_scores, {})
-
-        # 如果请求Agent评分且没有缓存，批量评分
-        if use_agent and not has_cache:
-            logger.info(f"开始Agent评分: {len(items)} 个项目")
-
-            def batch_score():
-                scores = {}
-                for i, item in enumerate(items):
-                    code = item.get("code", "")
-                    agent_scores = _score_item_agent(item)
-                    quick_scores = _score_item_quick(item)
-                    combined = _compute_combined_score(quick_scores, agent_scores)
-                    item["score"] = combined
-                    scores[code] = combined
-                    if (i + 1) % 10 == 0:
-                        logger.info(f"Agent评分进度: {i+1}/{len(items)}")
-                return scores
-
-            scores = await asyncio.to_thread(batch_score)
-            _save_score_cache(type, scores)
-            logger.info(f"Agent评分完成: {len(scores)} 个项目")
+            item["score"] = _score_item_comprehensive(item)
 
         # Industry distribution
         industry_counts = {}
         industry_changes = {}
         industry_scores = {}
         for item in items:
-            ind = item.get("industry", "未知")
+            ind = item.get("industry", "其他") or "其他"
             industry_counts[ind] = industry_counts.get(ind, 0) + 1
-            change = item.get("change_pct", 0) or 0
+            change = _safe_float(item.get("change_pct"))
             if ind not in industry_changes:
                 industry_changes[ind] = []
             industry_changes[ind].append(change)
@@ -309,6 +263,7 @@ async def score_pool(
             k: round(sum(v) / len(v), 2) for k, v in industry_scores.items() if v
         }
 
+        # 推荐分布
         recommendation_counts = {"buy": 0, "hold": 0, "sell": 0}
         for item in items:
             rec = item.get("score", {}).get("recommendation", "hold")
@@ -322,7 +277,6 @@ async def score_pool(
             "industry_avg_change": industry_avg_change,
             "industry_avg_score": industry_avg_score,
             "recommendation_counts": recommendation_counts,
-            "has_agent_scores": has_cache or use_agent,
             "generated_at": datetime.now().isoformat(),
         }
 
@@ -352,22 +306,16 @@ async def industry_analysis(
             raise HTTPException(404, "无缓存数据，请先在数据池页面刷新数据")
 
         items = df.to_dict(orient="records")
-
-        # 修复 NaN/Inf 值
-        import math
-        for item in items:
-            for k, v in item.items():
-                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
-                    item[k] = None
+        _fix_nan_values(items)
 
         industry_data = {}
         for item in items:
-            ind = item.get("industry", "未知")
+            ind = item.get("industry", "其他") or "其他"
             if ind not in industry_data:
                 industry_data[ind] = {"count": 0, "changes": [], "volumes": []}
             industry_data[ind]["count"] += 1
-            industry_data[ind]["changes"].append(item.get("change_pct", 0) or 0)
-            industry_data[ind]["volumes"].append(item.get("volume_amount", 0) or 0)
+            industry_data[ind]["changes"].append(_safe_float(item.get("change_pct")))
+            industry_data[ind]["volumes"].append(_safe_float(item.get("volume_amount")))
 
         result = []
         for ind, data in industry_data.items():

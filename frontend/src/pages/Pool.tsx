@@ -230,6 +230,20 @@ export default function Pool() {
 
   return (
     <div>
+      {/* 执行说明 */}
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="数据池使用说明"
+        description={
+          <div>
+            <p><strong>操作步骤：</strong>选择ETF/个股标签 → 点击「刷新数据」获取最新行情 → 等待进度条完成 → 查看数据表格和图表。</p>
+            <p><strong>数据说明：</strong>ETF数据池取涨幅前100只，个股数据池从ETF持仓中筛选出现≥3次的股票。</p>
+            <p><strong>导出：</strong>点击「导出 Excel」可下载带颜色标记的Excel文件（红涨绿跌，科创板蓝色/港股橙色/美股棕色）。</p>
+          </div>
+        }
+      />
       <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
     </div>
   );

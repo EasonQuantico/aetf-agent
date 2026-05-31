@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Card, Table, Tabs, Button, Popconfirm, message, Empty } from 'antd';
+import { Card, Table, Tabs, Button, Popconfirm, message, Empty, Alert } from 'antd';
 import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
 import { historyApi, type HistoryRecord } from '../services/api';
 
@@ -57,6 +57,20 @@ export default function History() {
 
   return (
     <div>
+      {/* 执行说明 */}
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message="历史记录使用说明"
+        description={
+          <div>
+            <p><strong>功能：</strong>查看和管理历史数据记录，包括个股分析报告、每日数据池快照、回测结果等。</p>
+            <p><strong>操作：</strong>选择模块标签查看对应记录 → 点击「刷新」更新列表 → 点击删除按钮移除记录。</p>
+            <p><strong>自动保存：</strong>每日数据池刷新后自动保存，个股分析完成后可手动保存。</p>
+          </div>
+        }
+      />
       <Card>
         <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
           <Tabs
