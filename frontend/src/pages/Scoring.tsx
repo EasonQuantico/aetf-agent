@@ -1,34 +1,39 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Card, Row, Col, Select, Spin, Statistic, message, Table, Tag, Tabs } from 'antd';
+import { Card, Row, Col, Select, Spin, Statistic, message, Table, Tag, Button, Space, Tooltip } from 'antd';
+import { ReloadOutlined, RobotOutlined } from '@ant-design/icons';
 import ReactECharts from 'echarts-for-react';
 import { scoringApi, type ScoringResult, type IndustryData } from '../services/api';
 
 export default function Scoring() {
   const [poolType, setPoolType] = useState<'etf' | 'stock'>('etf');
   const [loading, setLoading] = useState(false);
+  const [agentLoading, setAgentLoading] = useState(false);
   const [poolData, setPoolData] = useState<ScoringResult | null>(null);
   const [industryData, setIndustryData] = useState<IndustryData[]>([]);
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (useAgent = false) => {
+    if (useAgent) setAgentLoading(true);
+    else setLoading(true);
     const hide = message.loading(`正在加载${poolType === 'etf' ? 'ETF' : '个股'}评分数据...`, 0);
     try {
       const [poolRes, indRes] = await Promise.all([
-        scoringApi.getPool(poolType),
+        scoringApi.getPool(poolType, 100, 3, useAgent),
         scoringApi.getIndustry(poolType),
       ]);
       setPoolData(poolRes.data);
       setIndustryData(indRes.data.industries);
       hide();
+      if (useAgent) message.success('Agent评分完成');
     } catch {
       hide();
       message.error('获取评分数据失败');
     } finally {
       setLoading(false);
+      setAgentLoading(false);
     }
   };
 
-  useEffect(() => { fetchData(); }, [poolType]);
+  useEffect(() => { fetchData(false); }, [poolType]);
 
   const industryPieOption = useMemo(() => ({
     tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
@@ -67,31 +72,56 @@ export default function Scoring() {
       sorter: (a: any, b: any) => (a.change_pct || 0) - (b.change_pct || 0),
     },
     {
-      title: '动量评分', key: 'momentum_score', width: 100,
-      render: (_: any, record: any) => record.score?.momentum_score?.toFixed(2) ?? '--',
-      sorter: (a: any, b: any) => (a.score?.momentum_score || 0) - (b.score?.momentum_score || 0),
+      title: () => <Tooltip title="基于涨跌幅的动量指标">动量</Tooltip>,
+      key: 'momentum', width: 80,
+      render: (_: any, r: any) => r.score?.momentum?.toFixed(1) ?? '--',
+      sorter: (a: any, b: any) => (a.score?.momentum || 0) - (b.score?.momentum || 0),
     },
     {
-      title: '流动性评分', key: 'liquidity_score', width: 100,
-      render: (_: any, record: any) => record.score?.liquidity_score?.toFixed(2) ?? '--',
+      title: () => <Tooltip title="基于换手率的流动性指标">流动性</Tooltip>,
+      key: 'liquidity', width: 80,
+      render: (_: any, r: any) => r.score?.liquidity?.toFixed(1) ?? '--',
+    },
+    {
+      title: () => <Tooltip title="量化因子评分(技术+估值+资金)">量化</Tooltip>,
+      key: 'quant_score', width: 80,
+      render: (_: any, r: any) => {
+        const v = r.score?.quant_score;
+        return v ? <span style={{ fontWeight: 600 }}>{v.toFixed(2)}</span> : '--';
+      },
+    },
+    {
+      title: () => <Tooltip title="Agent综合评分(技术+估值+风险)">Agent</Tooltip>,
+      key: 'agent_score', width: 80,
+      render: (_: any, r: any) => {
+        const v = r.score?.agent_score;
+        return v ? <span style={{ fontWeight: 600 }}>{v.toFixed(2)}</span> : '--';
+      },
     },
     {
       title: '综合评分', key: 'final_score', width: 100,
-      render: (_: any, record: any) => {
-        const score = record.score?.final_score;
+      render: (_: any, r: any) => {
+        const score = r.score?.final_score;
         if (!score) return '--';
-        return <span style={{ fontWeight: 700 }}>{score.toFixed(2)}</span>;
+        return <span style={{ fontWeight: 700, fontSize: 16 }}>{score.toFixed(2)}</span>;
       },
       sorter: (a: any, b: any) => (a.score?.final_score || 0) - (b.score?.final_score || 0),
       defaultSortOrder: 'descend' as const,
     },
     {
       title: '建议', key: 'recommendation', width: 80,
-      render: (_: any, record: any) => {
-        const rec = record.score?.recommendation || 'hold';
+      render: (_: any, r: any) => {
+        const rec = r.score?.recommendation || 'hold';
         const color = rec === 'buy' ? 'red' : rec === 'sell' ? 'green' : 'blue';
         const text = rec === 'buy' ? '买入' : rec === 'sell' ? '卖出' : '持有';
         return <Tag color={color}>{text}</Tag>;
+      },
+    },
+    {
+      title: '评分类型', key: 'score_type', width: 80,
+      render: (_: any, r: any) => {
+        const t = r.score?.score_type;
+        return t === 'agent' ? <Tag color="purple">Agent</Tag> : <Tag>快速</Tag>;
       },
     },
   ];
@@ -119,6 +149,7 @@ export default function Scoring() {
     if (!poolData?.industry_avg_score) return null;
     const scores = poolData.industry_avg_score;
     const industries = Object.keys(scores);
+    if (industries.length === 0) return null;
     return {
       tooltip: { trigger: 'axis' },
       xAxis: { type: 'category', data: industries, axisLabel: { rotate: 45 } },
@@ -138,10 +169,24 @@ export default function Scoring() {
   return (
     <div>
       <Card style={{ marginBottom: 16 }}>
-        <Select value={poolType} onChange={setPoolType} style={{ width: 200 }}>
-          <Select.Option value="etf">ETF 数据池</Select.Option>
-          <Select.Option value="stock">个股数据池</Select.Option>
-        </Select>
+        <Space>
+          <Select value={poolType} onChange={setPoolType} style={{ width: 200 }}>
+            <Select.Option value="etf">ETF 数据池</Select.Option>
+            <Select.Option value="stock">个股数据池</Select.Option>
+          </Select>
+          <Button icon={<ReloadOutlined />} onClick={() => fetchData(false)}>刷新</Button>
+          <Tooltip title="使用Agent深度评分（较慢，约5-10分钟）">
+            <Button
+              icon={<RobotOutlined />}
+              onClick={() => fetchData(true)}
+              loading={agentLoading}
+              type="primary"
+            >
+              Agent评分
+            </Button>
+          </Tooltip>
+          {poolData?.has_agent_scores && <Tag color="purple">已包含Agent评分</Tag>}
+        </Space>
       </Card>
 
       {poolData && (
@@ -190,7 +235,7 @@ export default function Scoring() {
               dataSource={poolData.items}
               rowKey="code"
               pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `共 ${t} 条` }}
-              scroll={{ x: 900 }}
+              scroll={{ x: 1200 }}
               size="small"
             />
           </Card>
