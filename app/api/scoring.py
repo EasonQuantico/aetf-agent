@@ -241,6 +241,13 @@ async def score_pool(
 
         items = df.to_dict(orient="records")
 
+        # 修复 NaN/Inf 值（JSON 不支持）
+        import math
+        for item in items:
+            for k, v in item.items():
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    item[k] = None
+
         # 检查是否有评分缓存
         cached_scores = _load_score_cache(type)
         has_cache = bool(cached_scores)
@@ -345,6 +352,13 @@ async def industry_analysis(
             raise HTTPException(404, "无缓存数据，请先在数据池页面刷新数据")
 
         items = df.to_dict(orient="records")
+
+        # 修复 NaN/Inf 值
+        import math
+        for item in items:
+            for k, v in item.items():
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    item[k] = None
 
         industry_data = {}
         for item in items:
