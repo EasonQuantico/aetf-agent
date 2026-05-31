@@ -3,6 +3,7 @@
 import time
 import pandas as pd
 from datetime import datetime
+from pathlib import Path
 from typing import Optional, List, Dict
 from loguru import logger
 
@@ -72,6 +73,35 @@ class StockPool:
         self._cache: Optional[pd.DataFrame] = None
         self._cache_time: float = 0
         self._provider = None  # Lazy-loaded data provider
+        self._progress_callback = None  # 进度回调函数
+        self._daily_cache_dir = Path("database/daily_cache")
+        self._daily_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def _get_daily_cache_path(self, etf_count: int) -> Path:
+        """获取今日缓存文件路径"""
+        today = datetime.now().strftime("%Y-%m-%d")
+        return self._daily_cache_dir / f"stock_pool_{today}_{etf_count}etfs.parquet"
+
+    def _load_daily_cache(self, etf_count: int) -> Optional[pd.DataFrame]:
+        """从本地文件加载今日数据"""
+        cache_path = self._get_daily_cache_path(etf_count)
+        if cache_path.exists():
+            try:
+                df = pd.read_parquet(cache_path)
+                logger.info(f"Stock pool: 从本地缓存加载 {len(df)} 只个股 ({cache_path.name})")
+                return df
+            except Exception as e:
+                logger.warning(f"Stock pool: 加载本地缓存失败: {e}")
+        return None
+
+    def _save_daily_cache(self, df: pd.DataFrame, etf_count: int):
+        """保存今日数据到本地文件"""
+        cache_path = self._get_daily_cache_path(etf_count)
+        try:
+            df.to_parquet(cache_path, index=False)
+            logger.info(f"Stock pool: 已保存到本地 {cache_path}")
+        except Exception as e:
+            logger.warning(f"Stock pool: 保存本地缓存失败: {e}")
 
     def _classify_stock_market(self, code: str) -> str:
         """Classify stock market with Chinese labels.
@@ -162,10 +192,19 @@ class StockPool:
         Returns:
             DataFrame with stocks that appear >= min_repeat times
         """
-        # Check cache
+        # Check memory cache
         if not force_refresh and self._is_cache_valid():
             logger.info(f"Stock pool: returning cached data ({len(self._cache)} stocks)")
             return self._cache
+
+        # Check daily file cache
+        if not force_refresh:
+            etf_count = len(etf_codes)
+            daily_cache = self._load_daily_cache(etf_count)
+            if daily_cache is not None and not daily_cache.empty:
+                self._cache = daily_cache
+                self._cache_time = time.time()
+                return daily_cache
 
         # Import provider here to avoid circular imports
         from core.data.astock.provider import get_data_provider
@@ -188,7 +227,13 @@ class StockPool:
 
         # Collect all holdings
         all_holdings = []
+        total_etfs = len(etf_codes)
         for i, etf_code in enumerate(etf_codes):
+            # 进度回调
+            if self._progress_callback:
+                self._progress_callback("stock_holdings", i + 1, total_etfs,
+                                      f"获取ETF持仓: {i+1}/{total_etfs} ({etf_code})")
+
             # Rate limit
             if not self.rate_limiter.acquire():
                 logger.warning(f"Stock pool: rate limiter timeout at ETF {i}")
@@ -278,6 +323,9 @@ class StockPool:
         self._cache = stock_counts
         self._cache_time = time.time()
 
+        # 保存到本地每日缓存
+        self._save_daily_cache(stock_counts, len(etf_codes))
+
         logger.info(f"Stock pool: extracted {len(stock_counts)} stocks with >= {self.config.stock_min_repeat} repeats")
         return stock_counts
 
@@ -301,9 +349,16 @@ class StockPool:
         df["close"] = None
         df["turnover_rate"] = None
 
+        total = len(df)
+        current = 0
         for idx, row in df.iterrows():
             stock_code = row["stock_code"]
-            market = row["market"]
+            current += 1
+
+            # 进度回调
+            if self._progress_callback:
+                self._progress_callback("stock_quotes", current, total,
+                                      f"获取行情: {current}/{total} ({stock_code})")
 
             # Rate limit
             if not self.rate_limiter.acquire():

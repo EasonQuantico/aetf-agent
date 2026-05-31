@@ -202,6 +202,34 @@ class ETFPool:
         self.rate_limiter = rate_limiter
         self._cache: Optional[pd.DataFrame] = None
         self._cache_time: float = 0
+        self._daily_cache_dir = Path("database/daily_cache")
+        self._daily_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def _get_daily_cache_path(self) -> Path:
+        """获取今日缓存文件路径"""
+        today = datetime.now().strftime("%Y-%m-%d")
+        return self._daily_cache_dir / f"etf_pool_{today}.parquet"
+
+    def _load_daily_cache(self) -> Optional[pd.DataFrame]:
+        """从本地文件加载今日数据"""
+        cache_path = self._get_daily_cache_path()
+        if cache_path.exists():
+            try:
+                df = pd.read_parquet(cache_path)
+                logger.info(f"ETF pool: 从本地缓存加载 {len(df)} 只ETF ({cache_path.name})")
+                return df
+            except Exception as e:
+                logger.warning(f"ETF pool: 加载本地缓存失败: {e}")
+        return None
+
+    def _save_daily_cache(self, df: pd.DataFrame):
+        """保存今日数据到本地文件"""
+        cache_path = self._get_daily_cache_path()
+        try:
+            df.to_parquet(cache_path, index=False)
+            logger.info(f"ETF pool: 已保存到本地 {cache_path}")
+        except Exception as e:
+            logger.warning(f"ETF pool: 保存本地缓存失败: {e}")
 
     def fetch_top_etfs(self, n: int = 0, force_refresh: bool = False) -> pd.DataFrame:
         """Fetch top N ETFs by daily change percentage.
@@ -215,10 +243,18 @@ class ETFPool:
             Columns: code, name, close, change_pct, volume_amount,
                      turnover_rate, industry, market, is_t0
         """
-        # Check cache
+        # Check memory cache
         if not force_refresh and self._is_cache_valid():
             logger.info(f"ETF pool: returning cached data ({len(self._cache)} ETFs)")
             return self._cache
+
+        # Check daily file cache (今日数据已保存则直接加载)
+        if not force_refresh:
+            daily_cache = self._load_daily_cache()
+            if daily_cache is not None and not daily_cache.empty:
+                self._cache = daily_cache
+                self._cache_time = time.time()
+                return daily_cache
 
         # Import provider here to avoid circular imports
         from core.data.astock.provider import get_data_provider
@@ -303,6 +339,9 @@ class ETFPool:
         # Update cache
         self._cache = df
         self._cache_time = time.time()
+
+        # 保存到本地每日缓存
+        self._save_daily_cache(df)
 
         logger.info(f"ETF pool: fetched {len(df)} top ETFs")
         return df
