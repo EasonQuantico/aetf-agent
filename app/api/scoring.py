@@ -228,9 +228,9 @@ async def score_pool(
     """Score all items in a data pool."""
     try:
         if type == "etf":
-            df = await asyncio.to_thread(_load_etf_cache, n)
+            df = _load_etf_cache(n)
         elif type == "stock":
-            df = await asyncio.to_thread(_load_stock_cache, 100)
+            df = _load_stock_cache(100)
             if not df.empty and "repeat_count" in df.columns:
                 df = df[df["repeat_count"] >= min_repeat]
         else:
@@ -335,9 +335,9 @@ async def industry_analysis(
     """Get industry distribution and performance analysis."""
     try:
         if type == "etf":
-            df = await asyncio.to_thread(_load_etf_cache, n)
+            df = _load_etf_cache(n)
         else:
-            df = await asyncio.to_thread(_load_stock_cache, 100)
+            df = _load_stock_cache(100)
             if not df.empty and "repeat_count" in df.columns:
                 df = df[df["repeat_count"] >= min_repeat]
 
