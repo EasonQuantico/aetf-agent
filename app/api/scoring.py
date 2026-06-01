@@ -80,12 +80,31 @@ def _safe_float(val, default=0.0):
 
 
 def _score_item_comprehensive(item: dict) -> dict:
-    """综合评分 - 计算量化评分、Agent评分、综合评分"""
+    """综合评分 - 使用改进的评分系统
+
+    评分体系：
+    1. 量化因子评分 (40%) - 动量、估值、流动性
+    2. Agent评分 (40%) - 技术、风险、基本面
+    3. 情绪微调 (20%) - 资金流向、市场情绪
+    """
+    try:
+        from core.scoring.improved_scorer import get_improved_scoring
+        scorer = get_improved_scoring()
+        return scorer.score(item)
+    except Exception as e:
+        logger.warning(f"改进评分系统失败，使用基础评分: {e}")
+        # 降级到基础评分
+        return _score_item_basic(item)
+
+
+def _score_item_basic(item: dict) -> dict:
+    """基础评分 - 改进评分系统的降级版本"""
     change_pct = _safe_float(item.get("change_pct"))
     turnover = _safe_float(item.get("turnover_rate"))
     volume = _safe_float(item.get("volume_amount"))
     pe = _safe_float(item.get("pe_ttm"))
     pb = _safe_float(item.get("pb"))
+    industry = item.get("industry", "")
 
     # === 量化评分 (1-5) ===
     # 动量因子
@@ -138,15 +157,36 @@ def _score_item_comprehensive(item: dict) -> dict:
     quant_score = round(momentum * 0.4 + liquidity * 0.3 + volume_score * 0.3, 2)
 
     # === Agent评分 (1-5) ===
-    # 估值因子
-    if pe > 0 and pe < 15:
-        valuation = 4.5
-    elif pe >= 15 and pe < 25:
-        valuation = 3.5
-    elif pe >= 25 and pe < 40:
-        valuation = 2.5
-    elif pe >= 40:
-        valuation = 1.5
+    # 估值因子（考虑行业特性）
+    if pe > 0:
+        # 根据行业调整PE阈值
+        if industry in ["科技", "电子科技", "人工智能", "软件"]:
+            if pe < 25:
+                valuation = 4.5
+            elif pe < 40:
+                valuation = 3.5
+            elif pe < 60:
+                valuation = 2.5
+            else:
+                valuation = 1.5
+        elif industry in ["银行", "金融", "保险"]:
+            if pe < 8:
+                valuation = 4.5
+            elif pe < 12:
+                valuation = 3.5
+            elif pe < 18:
+                valuation = 2.5
+            else:
+                valuation = 1.5
+        else:
+            if pe < 15:
+                valuation = 4.5
+            elif pe < 25:
+                valuation = 3.5
+            elif pe < 40:
+                valuation = 2.5
+            else:
+                valuation = 1.5
     else:
         valuation = 3.0  # 无PE数据
 
@@ -181,13 +221,19 @@ def _score_item_comprehensive(item: dict) -> dict:
     # 综合 = 量化*0.5 + Agent*0.5
     final_score = round(quant_score * 0.5 + agent_score * 0.5, 2)
 
-    # 推荐
+    # 推荐（考虑估值和趋势）
     if final_score >= 3.8:
         recommendation = "buy"
     elif final_score >= 2.8:
         recommendation = "hold"
     else:
         recommendation = "sell"
+
+    # 估值调整
+    if pe > 0 and pe < 15 and recommendation == "hold":
+        recommendation = "buy"  # 低估值提升推荐
+    elif pe > 60 and recommendation == "buy":
+        recommendation = "hold"  # 高估值降低推荐
 
     return {
         "quant_score": quant_score,
@@ -200,7 +246,7 @@ def _score_item_comprehensive(item: dict) -> dict:
         "valuation": valuation,
         "trend": trend,
         "volatility_risk": volatility_risk,
-        "score_type": "comprehensive",
+        "score_type": "basic",
     }
 
 

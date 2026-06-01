@@ -726,7 +726,7 @@ class AStockDataProvider:
         return {}
 
     def _get_us_stock_quote(self, code: str) -> dict:
-        """获取美股实时报价（通过腾讯API）
+        """获取美股实时报价（使用多数据源）
 
         Args:
             code: 美股代码（如 AAPL, NVDA, TSLA）
@@ -734,75 +734,12 @@ class AStockDataProvider:
         Returns:
             报价字典，包含 current_price, change_pct 等字段
         """
-        import requests
-
         try:
-            # 腾讯美股API格式: us + 代码
-            url = f"https://qt.gtimg.cn/q=us{code}"
-            r = requests.get(url, timeout=15)
-            text = r.text.strip()
-
-            if not text or '=""' in text:
-                logger.warning(f"腾讯API未找到美股: {code}")
-                return {}
-
-            # 解析腾讯API返回的数据
-            # 格式: v_usAAPL="200~Apple Inc~AAPL.OQ~312.06~312.51~311.78~70026752~..."
-            match = __import__('re').search(r'v_us\w+="([^"]+)"', text)
-            if not match:
-                logger.warning(f"腾讯API美股数据解析失败: {code}")
-                return {}
-
-            parts = match.group(1).split("~")
-            if len(parts) < 50:
-                logger.warning(f"腾讯API美股数据字段不足: {code}")
-                return {}
-
-            # 字段索引 (腾讯美股格式)
-            # 0: 市场代码, 1: 名称, 2: 代码, 3: 当前价, 4: 昨收, 5: 今开
-            # 6: 成交量, 7-8: 买卖量, 9-14: 买卖盘, 15-16: 最新成交量/额
-            # 17: 最高价, 18: 最低价, 19-24: 其他, 25: 时间
-            # 26: 涨跌额, 27: 涨跌幅, 28: 最高, 29: 最低, 30: 币种
-            # 31: 成交量, 32: 成交额, 33: 换手率, 34: 市盈率
-
-            name = parts[1] if len(parts) > 1 else code
-            current_price = self._safe_float(parts[3]) if len(parts) > 3 else 0
-            prev_close = self._safe_float(parts[4]) if len(parts) > 4 else 0
-            open_price = self._safe_float(parts[5]) if len(parts) > 5 else 0
-            volume = self._safe_float(parts[6]) if len(parts) > 6 else 0
-            high = self._safe_float(parts[28]) if len(parts) > 28 else 0
-            low = self._safe_float(parts[29]) if len(parts) > 29 else 0
-            change_amt = self._safe_float(parts[26]) if len(parts) > 26 else 0
-            change_pct = self._safe_float(parts[27]) if len(parts) > 27 else 0
-            amount = self._safe_float(parts[32]) if len(parts) > 32 else 0
-            pe = self._safe_float(parts[34]) if len(parts) > 34 else None
-            market_cap = self._safe_float(parts[45]) if len(parts) > 45 else None  # 总市值(亿美元)
-
-            if current_price <= 0:
-                logger.warning(f"腾讯API美股价格异常: {code}")
-                return {}
-
-            logger.info(f"美股行情获取成功 {code}: price={current_price}")
-            return {
-                "code": code,
-                "name": name,
-                "current_price": current_price,
-                "change_pct": change_pct,
-                "change_amt": change_amt,
-                "volume": volume,
-                "amount": amount,
-                "high": high,
-                "low": low,
-                "open": open_price,
-                "close": prev_close,
-                "turn_over_rate": None,
-                "pe_ttm": pe,
-                "pb": None,
-                "total_mv": market_cap,
-                "circ_mv": None,
-            }
+            from core.data.astock.us_stock import get_us_stock_provider
+            provider = get_us_stock_provider()
+            return provider.get_quote(code)
         except Exception as e:
-            logger.warning(f"腾讯API获取美股失败 {code}: {e}")
+            logger.warning(f"美股数据获取失败 {code}: {e}")
             return {}
 
     def _build_quote_dict(self, row) -> dict:
