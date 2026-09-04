@@ -195,9 +195,10 @@ GET {api_base}/models     ← 优先，不消耗对话 token
 ```python
 from app.config.credentials import mask_key
 
-mask_key("tp-REDACTED...")   # -> "tp-cb********7b"
-mask_key("abc")                # -> "***"
-mask_key(None)                 # -> None
+# 示例值全部为虚构占位, 文档中不得出现任何真实凭证片段
+mask_key("tp-example1234567890")   # -> "tp-e********90"
+mask_key("abc")                    # -> "***"
+mask_key(None)                     # -> None
 ```
 
 ---
