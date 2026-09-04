@@ -54,7 +54,7 @@ class ScoreMapper:
             return "强烈买入"
         elif score >= 3.5:
             return "买入"
-        elif score >= 3.5:
+        elif score >= 3.0:
             return "偏多持有"
         elif score >= 2.5:
             return "中性持有"
@@ -81,7 +81,7 @@ class ScoreMapper:
         agent_score: float,
         sentiment_score: float,
         quant_weight: float = 0.70,
-        agent_weight: float = 0.25,
+        agent_weight: float = 0.20,
         sentiment_weight: float = 0.10,
     ) -> dict:
         """计算最终综合评分

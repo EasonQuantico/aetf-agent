@@ -56,9 +56,10 @@ export default function PoolTable({ data, type, loading }: PoolTableProps) {
       key: 'volume_amount',
       width: 120,
       render: (v: number) => {
+        if (v === null || v === undefined) return '--';
         if (v >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
         if (v >= 1e4) return `${(v / 1e4).toFixed(2)}万`;
-        return v?.toFixed(0);
+        return Number(v).toFixed(0);
       },
     },
     {
@@ -66,7 +67,7 @@ export default function PoolTable({ data, type, loading }: PoolTableProps) {
       dataIndex: 'turnover_rate',
       key: 'turnover_rate',
       width: 100,
-      render: (v: number) => `${v?.toFixed(2)}%`,
+      render: (v: number) => (v === null || v === undefined ? '--' : `${Number(v).toFixed(2)}%`),
     },
     { title: '行业', dataIndex: 'industry', key: 'industry', width: 120 },
     {

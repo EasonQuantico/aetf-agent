@@ -19,6 +19,7 @@
 """
 
 import asyncio
+import re
 import sys
 import os
 import time
@@ -35,6 +36,63 @@ os.chdir(PROJECT_ROOT)
 import io
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+
+
+# ============================================================
+# 凭证脱敏（安全护栏）
+# ============================================================
+#
+# 背景: 本套件曾因把 API Key 的"实际值"原样写入 Markdown 测试报告
+#       而导致密钥随公开仓库外泄。此处建立纵深防御:
+#         1) 断言存储阶段即脱敏(比较仍用原值, 仅入库值脱敏)
+#         2) 报告渲染阶段二次兜底脱敏
+#       任何凭证值都不会以明文进入测试报告。
+
+# 已知厂商凭证前缀
+_SECRET_PREFIX_PATTERN = re.compile(
+    r"(sk-[A-Za-z0-9]{6,}"      # OpenAI / DeepSeek
+    r"|tp-[A-Za-z0-9]{6,}"      # 小米 MIMO
+    r"|ghp_[A-Za-z0-9]{6,}"     # GitHub PAT
+    r"|gho_[A-Za-z0-9]{6,}"
+    r"|AKID[A-Za-z0-9]{6,}"     # 腾讯云
+    r"|xox[baprs]-[A-Za-z0-9-]{6,}"  # Slack
+    r"|Bearer\s+\S+)"
+)
+
+# 紧凑字符集(凭证典型形态: 无空格/无路径分隔符/无冒号)
+_COMPACT_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+$")
+
+
+def mask_secret(value):
+    """对疑似凭证的值做脱敏, 仅保留前4位与后2位
+
+    判定策略(保守优先, 宁可多脱敏也不漏):
+      1. 命中已知凭证前缀 -> 脱敏
+      2. 长度20~128 且字符集紧凑 且字母数字混排 -> 脱敏
+    其余值(模型名/路径/短字符串)原样返回, 不影响报告可读性。
+    """
+    if value is None:
+        return None
+    s = str(value)
+    if not s:
+        return s
+
+    if _SECRET_PREFIX_PATTERN.search(s):
+        return _mask(s)
+
+    # 高熵紧凑串判定: 排除普通模型名(gpt-4o-mini 长度不足)与路径(含 / \ . :)
+    if 20 <= len(s) <= 128 and _COMPACT_PATTERN.match(s):
+        if re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return _mask(s)
+
+    return s
+
+
+def _mask(s: str) -> str:
+    """统一脱敏形态"""
+    if len(s) <= 8:
+        return "*" * len(s)
+    return f"{s[:4]}{'*' * 8}{s[-2:]}"
 
 
 # ============================================================
@@ -66,21 +124,27 @@ class TestRunner:
     def record(self, result: TestResult):
         self.results.append(result)
 
+    # 说明: 比较一律使用【原始值】以保证断言语义正确;
+    #       仅写入 TestResult 的值经过 mask_secret 脱敏,
+    #       从而杜绝凭证随测试报告外泄。
+
     def assert_eq(self, name, module, expected, actual, detail=""):
         passed = expected == actual
-        r = TestResult(name, module, passed, expected, actual, detail)
+        r = TestResult(name, module, passed, mask_secret(expected), mask_secret(actual), detail)
         self.results.append(r)
         return passed
 
     def assert_true(self, name, module, condition, detail=""):
         passed = bool(condition)
-        r = TestResult(name, module, passed, True, condition, detail)
+        r = TestResult(name, module, passed, True, mask_secret(condition), detail)
         self.results.append(r)
         return passed
 
     def assert_in(self, name, module, member, container, detail=""):
         passed = member in container
-        r = TestResult(name, module, passed, f"{member} in container", f"{member} NOT in container", detail)
+        # 修正: 此前无论通过与否都显示 "NOT in container", 会误导排障
+        actual = f"{member} in container" if passed else f"{member} NOT in container"
+        r = TestResult(name, module, passed, f"{member} in container", actual, detail)
         self.results.append(r)
         return passed
 
@@ -92,13 +156,15 @@ class TestRunner:
 
     def assert_range(self, name, module, value, low, high, detail=""):
         passed = low <= value <= high
-        r = TestResult(name, module, passed, f"[{low}, {high}]", value, detail)
+        r = TestResult(name, module, passed, f"[{low}, {high}]", mask_secret(value), detail)
         self.results.append(r)
         return passed
 
     def assert_not_none(self, name, module, value, detail=""):
         passed = value is not None
-        r = TestResult(name, module, passed, "Not None", "None" if value is None else str(value)[:50], detail)
+        # 仅记录"是否已配置", 不记录凭证本身
+        actual_display = "None" if value is None else f"已配置({mask_secret(value)})"
+        r = TestResult(name, module, passed, "Not None", actual_display, detail)
         self.results.append(r)
         return passed
 
@@ -157,9 +223,10 @@ class TestRunner:
             lines.append(f"|---|--------|------|------|------|------|")
             for i, r in enumerate(results, 1):
                 status = "PASS" if r.passed else "**FAIL**"
-                exp_str = str(r.expected)[:40] if r.expected is not None else "-"
-                act_str = str(r.actual)[:40] if r.actual is not None else "-"
-                detail_str = str(r.detail)[:60] if r.detail else ""
+                # 二次兜底脱敏: 即便上游漏脱敏, 此处也不会让明文凭证落盘
+                exp_str = str(mask_secret(r.expected))[:40] if r.expected is not None else "-"
+                act_str = str(mask_secret(r.actual))[:40] if r.actual is not None else "-"
+                detail_str = str(mask_secret(r.detail))[:60] if r.detail else ""
                 lines.append(f"| {i} | {r.name} | {status} | {exp_str} | {act_str} | {detail_str} |")
             lines.append(f"")
 
@@ -172,9 +239,9 @@ class TestRunner:
             lines.append(f"")
             for r in failed_results:
                 lines.append(f"### {r.module} > {r.name}")
-                lines.append(f"- 预期: {r.expected}")
-                lines.append(f"- 实际: {r.actual}")
-                lines.append(f"- 说明: {r.detail}")
+                lines.append(f"- 预期: {mask_secret(r.expected)}")
+                lines.append(f"- 实际: {mask_secret(r.actual)}")
+                lines.append(f"- 说明: {mask_secret(r.detail)}")
                 lines.append(f"")
 
         lines.append(f"---")
@@ -713,19 +780,43 @@ async def test_llm_client():
     """测试LLM客户端"""
     from core.agents.llm.llm_client import LLMClient, get_llm_client
     from app.config.settings import llm_config
+    from app.config.credentials import credential_store, resolve_api_key
 
     # 配置验证
     runner.assert_eq("LLM Provider=mimo", "LLM客户端", "mimo", llm_config.provider)
-    runner.assert_not_none("MIMO API Key已配置", "LLM客户端", llm_config.mimo_api_key)
     runner.assert_eq("MIMO Model=mimo-v2.5", "LLM客户端", "mimo-v2.5", llm_config.mimo_model)
+
+    # 凭证验证: 凭证不再来自 .env, 改为验证运行时解析链路本身。
+    # 注意: 这里刻意不打印任何密钥值, 即便已注入也只记录脱敏状态。
+    runner.assert_true(
+        "MIMO 凭证解析通道可用", "LLM客户端",
+        resolve_api_key("mimo") == credential_store.get("mimo"),
+    )
+    # .env 通道必须已封死: 用未配置的 provider 作哨兵, 传入值也不得被采纳
+    runner.assert_true(
+        ".env 凭证通道已禁用", "LLM客户端",
+        resolve_api_key("openai", env_file_value="sk-sentinel-should-be-ignored-000") is None,
+    )
 
     # 全局实例
     client = get_llm_client()
     runner.assert_isinstance("get_llm_client返回LLMClient", "LLM客户端", client, LLMClient)
 
     # 客户端初始化
+    # 按新规则, 未注入凭证时不应建立底层客户端 —— 这是安全默认行为。
+    # 因此这里按"是否已输入凭证"分两种正确状态判定, 而非一律要求非 None。
+    has_credential = bool(resolve_api_key(llm_config.provider)) or llm_config.provider == "ollama"
     inner = client._get_client()
-    runner.assert_not_none("LLM客户端_get_client非None", "LLM客户端", inner, "LLM客户端初始化失败")
+    if has_credential:
+        runner.assert_not_none(
+            "LLM客户端_get_client非None(已配置凭证)", "LLM客户端", inner, "LLM客户端初始化失败"
+        )
+    else:
+        runner.assert_true(
+            "未配置凭证时不建立客户端(安全默认)", "LLM客户端",
+            inner is None,
+            "使用者未输入凭证前, 不得建立底层客户端",
+        )
 
     # 实际调用 (30秒超时)
     if inner:
@@ -1027,13 +1118,25 @@ def test_config():
 
     # LLM配置
     runner.assert_eq("LLM provider", "配置管理", "mimo", llm_config.provider)
-    runner.assert_not_none("MIMO API Key", "配置管理", llm_config.mimo_api_key)
     runner.assert_eq("MIMO Model", "配置管理", "mimo-v2.5", llm_config.mimo_model)
+
+    # 凭证策略: .env 中不得残留任何凭证（凭证一律由使用者运行时输入）
+    # 注意: 这里断言的是"文件里没有密钥", 而不是"文件里有密钥" ——
+    #       历史泄露正是源于后者把实际值写进了测试报告。
+    runner.assert_true(
+        "MIMO 凭证未硬编码于 .env", "配置管理",
+        not (llm_config.mimo_api_key or "").strip(),
+    )
 
     # get_llm_config
     mimo_config = llm_config.get_llm_config()
     runner.assert_eq("get_llm_config provider", "配置管理", "mimo", mimo_config["provider"])
     runner.assert_in("get_llm_config含api_key", "配置管理", "api_key", mimo_config)
+    runner.assert_in("get_llm_config含凭证来源", "配置管理", "api_key_source", mimo_config)
+    runner.assert_true(
+        "凭证来源合法", "配置管理",
+        mimo_config.get("api_key_source") in ("runtime", "env", "none"),
+    )
 
     # 评分权重
     runner.assert_range("量化因子权重", "配置管理", scoring_config.quant_factor_weight, 0, 1)

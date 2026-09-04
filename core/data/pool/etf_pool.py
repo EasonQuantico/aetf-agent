@@ -231,6 +231,21 @@ class ETFPool:
             logger.info(f"ETF pool: 已保存到本地 {cache_path}")
         except Exception as e:
             logger.warning(f"ETF pool: 保存本地缓存失败: {e}")
+    def _load_latest_daily_cache(self) -> Optional[pd.DataFrame]:
+        """加载最新的每日缓存（当今日缓存不存在时回退）"""
+        try:
+            files = sorted(self._daily_cache_dir.glob('etf_pool_*.parquet'), reverse=True)
+            for path in files:
+                try:
+                    df = pd.read_parquet(path)
+                    if not df.empty:
+                        logger.info(f"ETF pool: 从最新缓存加载 {len(df)} 只ETF ({path.name})")
+                        return df
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return None
 
     def fetch_top_etfs(self, n: int = 0, force_refresh: bool = False) -> pd.DataFrame:
         """Fetch top N ETFs by daily change percentage.
@@ -257,6 +272,12 @@ class ETFPool:
                 self._cache_time = time.time()
                 return daily_cache
 
+            latest_cache = self._load_latest_daily_cache()
+            if latest_cache is not None and not latest_cache.empty:
+                self._cache = latest_cache
+                self._cache_time = time.time()
+                return latest_cache
+
         # Import provider here to avoid circular imports
         from core.data.astock.provider import get_data_provider
 
@@ -271,9 +292,38 @@ class ETFPool:
         logger.info("ETF pool: fetching all ETF spot data...")
         df = provider.get_etf_spot()
 
+        # Prefetch store fallback
+        if df.empty:
+            try:
+                from core.data.prefetch.store import get_prefetch_store
+                _store = get_prefetch_store()
+                _cached = _store.get('etf_spot')
+                if _cached is not None and not _cached.empty:
+                    df = _cached
+                    logger.info(f"ETF pool: loaded {len(df)} rows from prefetch store")
+            except Exception as _e:
+                logger.warning(f"ETF pool: prefetch store fallback failed: {_e}")
+
         if df.empty:
             logger.error("ETF pool: failed to fetch ETF data")
             return pd.DataFrame()
+
+        # Normalize cached Chinese column names if present
+        _cn_map={
+            "代码":"code","名称":"name","最新价":"current_price",
+            "涨跌额":"change_amt","涨跌幅":"change_pct",
+            "成交量":"volume","成交额":"amount",
+            "开盘价":"open","今开":"open","最高价":"high","最高":"high",
+            "最低价":"low","最低":"low","昨收":"close",
+            "买入":"buy_price","卖出":"sell_price",
+            "换手率":"turn_over_rate"
+        };
+        _rename={};
+        for _cn,_en in _cn_map.items():
+            if _cn in df.columns and _en not in df.columns:
+                _rename[_cn]=_en;
+        if _rename:
+            df=df.rename(columns=_rename);
 
         # Ensure required columns exist
         required_cols = ["code", "name", "change_pct"]

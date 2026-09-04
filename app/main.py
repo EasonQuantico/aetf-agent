@@ -3,8 +3,9 @@
 AI 多智能体驱动的 A 股行业 ETF 研究与策略验证平台
 """
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from loguru import logger
 
 from app.api.scan import router as scan_router
@@ -14,6 +15,9 @@ from app.api.report import router as report_router
 from app.api.pool import router as pool_router
 from app.api.scoring import router as scoring_router
 from app.api.history import router as history_router
+from app.api.health import router as health_router
+from app.api.wudao import router as wudao_router
+from app.api.llm import router as llm_router
 
 # 创建 FastAPI 应用
 app = FastAPI(
@@ -52,6 +56,40 @@ app.include_router(report_router, prefix="/api/v1")
 app.include_router(pool_router, prefix="/api/v1")
 app.include_router(scoring_router, prefix="/api/v1")
 app.include_router(history_router, prefix="/api/v1")
+app.include_router(health_router, prefix="/api/v1")
+app.include_router(wudao_router, prefix="/api/v1")
+app.include_router(llm_router, prefix="/api/v1")
+
+
+# 统一错误处理
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """全局异常处理器"""
+    logger.error(f"未处理的异常: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "internal_server_error",
+            "message": str(exc),
+            "detail": "服务器内部错误，请稍后重试",
+        },
+    )
+
+
+
+
+
+@app.exception_handler(422)
+async def validation_error_handler(request: Request, exc):
+    """参数验证错误处理"""
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "validation_error",
+            "message": "请求参数验证失败",
+            "detail": str(exc),
+        },
+    )
 
 
 @app.get("/", tags=["健康检查"])
@@ -71,7 +109,6 @@ async def health_check():
     return {"status": "healthy"}
 
 
-@app.on_event("startup")
 @app.on_event("startup")
 async def startup_event():
     """启动事件"""

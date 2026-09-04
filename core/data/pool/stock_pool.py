@@ -137,6 +137,21 @@ class StockPool:
         today = datetime.now().strftime("%Y-%m-%d")
         return self._daily_cache_dir / f"stock_pool_{today}_{etf_count}etfs.parquet"
 
+    def _load_latest_daily_cache_any(self) -> Optional[pd.DataFrame]:
+        """Load the newest stock_pool daily cache regardless of etf_count."""
+        try:
+            files = sorted(self._daily_cache_dir.glob('stock_pool_*.parquet'), reverse=True)
+            for path in files:
+                try:
+                    df = pd.read_parquet(path)
+                    if not df.empty:
+                        logger.info(f"Stock pool: 从最新缓存加载 {len(df)} 只个股 ({path.name})")
+                        return df
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return None
     def _load_daily_cache(self, etf_count: int) -> Optional[pd.DataFrame]:
         """从本地文件加载今日数据"""
         cache_path = self._get_daily_cache_path(etf_count)
@@ -303,6 +318,10 @@ class StockPool:
                 logger.debug(f"Stock pool: failed to get holdings for {etf_code}: {e}")
 
         if not all_holdings:
+            fallback = self._load_latest_daily_cache_any()
+            if fallback is not None:
+                logger.warning("Stock pool: no holdings collected, using latest cached stock pool")
+                return fallback
             logger.error("Stock pool: no holdings data collected")
             return pd.DataFrame()
 

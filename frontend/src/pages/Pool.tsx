@@ -14,21 +14,10 @@ export default function Pool() {
   const [etfCount, setEtfCount] = useState(100);
   const [stockMinRepeat, setStockMinRepeat] = useState(3);
   const [activeTab, setActiveTab] = useState('etf');
+  const [stockLoaded, setStockLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [progress, setProgress] = useState<PoolProgress | null>(null);
-  const pollRef = useRef<NodeJS.Timeout | null>(null);
-
-  // 轮询进度
-  const startPolling = useCallback(() => {
-    pollRef.current = setInterval(async () => {
-      try {
-        const res = await poolApi.getProgress();
-        setProgress(res.data);
-      } catch {
-        // ignore polling errors
-      }
-    }, 500); // 每500ms轮询一次
-  }, []);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
@@ -38,13 +27,36 @@ export default function Pool() {
     setProgress(null);
   }, []);
 
+  // 轮询进度
+  const startPollingIfRunning = useCallback(async () => {
+    try {
+      const res = await poolApi.getProgress();
+      setProgress(res.data);
+      if (!res.data?.is_running) return;
+    } catch {
+      return;
+    }
+
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await poolApi.getProgress();
+        setProgress(res.data);
+        if (!res.data?.is_running) {
+          stopPolling();
+        }
+      } catch {
+        // ignore polling errors
+      }
+    }, 1500);
+  }, [stopPolling]);
+
   useEffect(() => {
     return () => stopPolling();
   }, [stopPolling]);
 
   const fetchETF = async () => {
     setEtfLoading(true);
-    startPolling();
+    await startPollingIfRunning();
     try {
       const res = await poolApi.getETFPool(etfCount);
       setEtfData(res.data.items);
@@ -59,7 +71,8 @@ export default function Pool() {
 
   const fetchStock = async () => {
     setStockLoading(true);
-    startPolling();
+    setStockLoaded(true);
+    await startPollingIfRunning();
     try {
       const res = await poolApi.getStockPool(stockMinRepeat, etfCount);
       setStockData(res.data.items);
@@ -73,7 +86,11 @@ export default function Pool() {
   };
 
   useEffect(() => { fetchETF(); }, [etfCount]);
-  useEffect(() => { fetchStock(); }, [stockMinRepeat]);
+  useEffect(() => {
+    if (activeTab === 'stock' && (!stockLoaded || stockData.length === 0)) {
+      fetchStock();
+    }
+  }, [stockMinRepeat, activeTab]);
 
   const etfIndustry = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -108,26 +125,40 @@ export default function Pool() {
 
   const handleForceRefresh = async () => {
     setRefreshing(true);
-    startPolling();
+    await startPollingIfRunning();
     let etfOk = false;
     let stockOk = false;
     try {
       // Step 1: Refresh ETF pool
       try {
-        const etfRes = await poolApi.getETFPool(etfCount, true);
-        setEtfData(etfRes.data.items);
-        etfOk = true;
-        message.info(`ETF数据池已更新: ${etfRes.data.items.length}只`);
+        try {
+          const etfRes = await poolApi.getETFPool(etfCount, true);
+          setEtfData(etfRes.data.items);
+          etfOk = true;
+          message.info(`ETF数据池已更新: ${etfRes.data.items.length}只`);
+        } catch (e) {
+          const fallback = await poolApi.getETFPool(etfCount, false);
+          setEtfData(fallback.data.items);
+          etfOk = true;
+          message.warning('ETF 强制刷新失败，已使用缓存数据');
+        }
       } catch {
         message.warning('ETF 数据池刷新失败');
       }
 
       // Step 2: Refresh stock pool
       try {
-        const stockRes = await poolApi.getStockPool(stockMinRepeat, etfCount, true);
-        setStockData(stockRes.data.items);
-        stockOk = true;
-        message.info(`个股数据池已更新: ${stockRes.data.items.length}只`);
+        try {
+          const stockRes = await poolApi.getStockPool(stockMinRepeat, etfCount, true);
+          setStockData(stockRes.data.items);
+          stockOk = true;
+          message.info(`个股数据池已更新: ${stockRes.data.items.length}只`);
+        } catch (e) {
+          const fallback = await poolApi.getStockPool(stockMinRepeat, etfCount, false);
+          setStockData(fallback.data.items);
+          stockOk = true;
+          message.warning('个股强制刷新失败，已使用缓存数据');
+        }
       } catch {
         message.warning('个股数据池刷新失败');
       }
@@ -199,9 +230,18 @@ export default function Pool() {
     },
     {
       key: 'stock',
-      label: `个股数据池 (${stockData.length})`,
+      label: stockLoaded ? `个股数据池 (${stockData.length})` : '个股数据池',
       children: (
         <>
+          {(!stockLoaded || stockData.length === 0) && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="切到个股 tab 后，系统会自动加载个股数据池"
+              description="如果当前为空，可点击「刷新」或「刷新数据」获取最新结果。"
+            />
+          )}
           <Space style={{ marginBottom: 16 }}>
             <span>最低出现次数:</span>
             <Select value={stockMinRepeat} onChange={setStockMinRepeat} style={{ width: 120 }}

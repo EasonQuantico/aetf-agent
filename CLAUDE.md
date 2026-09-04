@@ -12,8 +12,13 @@ AETF-Agent is an AI multi-agent driven A-share industry ETF research and strateg
 ```bash
 cd aetf-agent
 pip install -r requirements.txt
-cp .env.example .env  # Configure API keys
+cp .env.example .env  # Non-secret config only
 ```
+
+> **API Keys are NOT stored in `.env`.**
+> They are entered at runtime via the frontend **「模型设置」** page (`/settings`)
+> and kept **only in server process memory** (never persisted to disk).
+> See [docs/llm-credentials.md](docs/llm-credentials.md).
 
 ### Run Services
 ```bash
@@ -116,13 +121,39 @@ Key sections: `basic_info`, `market_data`, `valuation_data`, `capital_flow`, `te
 ### Multi-LLM Support
 
 Configured via `LLM_PROVIDER` env var. Supported providers:
-- OpenAI (default)
+- OpenAI
 - Anthropic
 - DeepSeek
 - Ollama (local)
-- MIMO (Xiaomi)
+- MIMO (Xiaomi, default)
 
 Settings in `app/config/settings.py`.
+
+**Credential resolution** (`app/config/credentials.py`) — keys are resolved
+at call time, never cached in the config object:
+
+    runtime input  >  environment variable (disabled by default)
+
+The `.env` file has been **permanently removed** from the credential chain —
+even if a stale key remains there it is ignored. This is the direct fix for a
+past incident where a key written to `.env` was printed verbatim by a test
+report and pushed to a public repository.
+
+To enable env-var credentials (CI / headless), set `AETF_ALLOW_ENV_CREDENTIALS=true`.
+
+Key files:
+- `app/config/credentials.py` — in-memory credential store + masking helpers
+- `core/agents/llm/connection_checker.py` — lightweight connectivity probe
+- `app/api/llm.py` — `/api/v1/llm/*` endpoints (status / set / clear / check)
+- `core/agents/llm/llm_client.py` — client with credential-fingerprint rebuild
+
+**Rule: never write a raw key to `.env`, logs, test reports, or exports.**
+Use `mask_key()` / `sanitize_error()` from `app.config.credentials`.
+
+**Pre-commit guard** — `git config core.hooksPath .githooks` is set. The hook
+runs `scripts/scan_secrets.py --staged` and blocks commits containing
+suspected credentials. Do not use `--no-verify` unless you have verified the
+finding is a false positive.
 
 ### Data Provider Fallback Chain
 

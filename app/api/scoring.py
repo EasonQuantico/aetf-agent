@@ -1,6 +1,5 @@
 """Scoring API endpoints for data pool analysis."""
 
-import asyncio
 import math
 import pandas as pd
 from fastapi import APIRouter, Query, HTTPException
@@ -17,13 +16,29 @@ _SCORE_CACHE_DIR = Path("database/score_cache")
 _SCORE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def _load_etf_cache(n: int = 100) -> pd.DataFrame:
-    """从每日缓存加载ETF数据"""
+def _find_latest_cache(pattern: str) -> Optional[Path]:
+    """查找最新的缓存文件，如果今日无缓存则回退到最近的缓存"""
     today = datetime.now().strftime("%Y-%m-%d")
-    cache_path = _DAILY_CACHE_DIR / f"etf_pool_{today}.parquet"
-    if cache_path.exists():
+    today_path = _DAILY_CACHE_DIR / pattern.format(date=today)
+    if today_path.exists():
+        return today_path
+    # 回退：找所有匹配的缓存文件，按日期排序取最新
+    import re
+    all_files = sorted(_DAILY_CACHE_DIR.glob(pattern.replace("{date}", "*")), reverse=True)
+    for f in all_files:
+        if re.search(r"\d{4}-\d{2}-\d{2}", f.name):
+            logger.info(f"今日缓存不存在，回退到: {f.name}")
+            return f
+    return None
+
+
+def _load_etf_cache(n: int = 100) -> pd.DataFrame:
+    """从每日缓存加载ETF数据，自动回退到最近缓存"""
+    cache_path = _find_latest_cache("etf_pool_{date}.parquet")
+    if cache_path:
         try:
             df = pd.read_parquet(cache_path)
+            logger.info(f"已加载ETF缓存: {cache_path.name}, {len(df)} 条")
             return df.head(n) if len(df) > n else df
         except Exception as e:
             logger.warning(f"加载ETF缓存失败: {e}")
@@ -31,12 +46,13 @@ def _load_etf_cache(n: int = 100) -> pd.DataFrame:
 
 
 def _load_stock_cache(etf_count: int = 100) -> pd.DataFrame:
-    """从每日缓存加载个股数据"""
-    today = datetime.now().strftime("%Y-%m-%d")
-    cache_path = _DAILY_CACHE_DIR / f"stock_pool_{today}_{etf_count}etfs.parquet"
-    if cache_path.exists():
+    """从每日缓存加载个股数据，自动回退到最近缓存"""
+    cache_path = _find_latest_cache(f"stock_pool_{{date}}_{etf_count}etfs.parquet")
+    if cache_path:
         try:
-            return pd.read_parquet(cache_path)
+            df = pd.read_parquet(cache_path)
+            logger.info(f"已加载个股缓存: {cache_path.name}, {len(df)} 条")
+            return df
         except Exception as e:
             logger.warning(f"加载个股缓存失败: {e}")
     return pd.DataFrame()
@@ -178,8 +194,14 @@ def _score_item_comprehensive(item: dict) -> dict:
     agent_score = round(valuation * 0.4 + trend * 0.35 + volatility_risk * 0.25, 2)
 
     # === 综合评分 ===
-    # 综合 = 量化*0.5 + Agent*0.5
-    final_score = round(quant_score * 0.5 + agent_score * 0.5, 2)
+    # 综合 = 量化*0.7 + Agent*0.2 + 情绪*0.1
+    # 情绪微调: 基于换手率的简单情绪代理 (低换手→市场冷淡→偏负)
+    sentiment = 3.0  # 中性基线
+    if turnover >= 3:
+        sentiment = 3.5  # 市场活跃
+    elif turnover < 0.2:
+        sentiment = 2.5  # 市场冷淡
+    final_score = round(quant_score * 0.7 + agent_score * 0.2 + sentiment * 0.1, 2)
 
     # 推荐
     if final_score >= 3.8:

@@ -168,17 +168,17 @@ class BuffettAgent:
         
         # 添加规则分析结论
         if rule_reasons:
-            reasoning_parts.append(f"[规则分析] {'；'.join(rule_reasons)}")
+            reasoning_parts.append(f"[规则分析]\n{'；'.join(rule_reasons)}")
         
         # 添加 LLM 增强分析
         if llm_response:
             # 保留完整的 LLM 分析，不截断
-            reasoning_parts.append(f"[LLM深度分析] {llm_response}")
+            reasoning_parts.append(f"[LLM深度分析]\n{llm_response}")
         else:
             reasoning_parts.append("[LLM增强不可用] 仅基于规则分析")
 
         return AgentSignal(
             signal=signal,
             confidence=round(confidence, 4),
-            reasoning="；".join(reasoning_parts) if reasoning_parts else "价值投资分析中性",
+            reasoning="\n\n".join(reasoning_parts) if reasoning_parts else "价值投资分析中性",
         )

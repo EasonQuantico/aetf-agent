@@ -124,8 +124,8 @@ class AgentScorer:
         else:
             agent_scores["sentiment"] = 0.5
 
-        # 其他 Agent（平均）
-        other_agents = ["lynch"]
+        # 其他 Agent（不包含已单独计算的）
+        other_agents = []
         other_scores = [agent_scores.get(a, 0.5) for a in other_agents]
         agent_scores["other"] = sum(other_scores) / len(other_scores) if other_scores else 0.5
 

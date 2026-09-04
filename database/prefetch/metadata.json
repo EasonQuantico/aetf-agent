@@ -1,5 +1,458 @@
 {
-  "fetch_date": "",
-  "status": "idle",
-  "data": {}
+  "fetch_date": "2026-06-17",
+  "status": "partial_failure",
+  "data": {
+    "etf_spot": {
+      "record_count": 1564,
+      "fetch_time": "08:00:08",
+      "source": "sina",
+      "columns": [
+        "代码",
+        "名称",
+        "最新价",
+        "涨跌额",
+        "涨跌幅",
+        "买入",
+        "卖出",
+        "昨收",
+        "今开",
+        "最高",
+        "最低",
+        "成交量",
+        "成交额"
+      ]
+    },
+    "stock_fund_flow": {
+      "record_count": 5194,
+      "fetch_time": "08:00:46",
+      "source": "eastmoney",
+      "columns": [
+        "序号",
+        "股票代码",
+        "股票简称",
+        "最新价",
+        "涨跌幅",
+        "换手率",
+        "流入资金",
+        "流出资金",
+        "净额",
+        "成交额"
+      ]
+    },
+    "etf_hist_159766": {
+      "record_count": 242,
+      "fetch_time": "08:09:55",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_159928": {
+      "record_count": 242,
+      "fetch_time": "08:09:54",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_512580": {
+      "record_count": 242,
+      "fetch_time": "08:09:54",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_515230": {
+      "record_count": 242,
+      "fetch_time": "08:09:56",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_516800": {
+      "record_count": 242,
+      "fetch_time": "08:09:57",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_513010": {
+      "record_count": 242,
+      "fetch_time": "08:09:56",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_516950": {
+      "record_count": 242,
+      "fetch_time": "08:09:58",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_159825": {
+      "record_count": 242,
+      "fetch_time": "08:09:59",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_512070": {
+      "record_count": 242,
+      "fetch_time": "08:09:58",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_588000": {
+      "record_count": 242,
+      "fetch_time": "08:10:01",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_515790": {
+      "record_count": 242,
+      "fetch_time": "08:10:00",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_510500": {
+      "record_count": 243,
+      "fetch_time": "08:09:50",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_159981": {
+      "record_count": 242,
+      "fetch_time": "08:10:02",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_159992": {
+      "record_count": 243,
+      "fetch_time": "08:09:51",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_512480": {
+      "record_count": 242,
+      "fetch_time": "08:10:04",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_515650": {
+      "record_count": 242,
+      "fetch_time": "08:10:05",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_159915": {
+      "record_count": 243,
+      "fetch_time": "08:09:54",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_512200": {
+      "record_count": 243,
+      "fetch_time": "08:09:55",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_515170": {
+      "record_count": 243,
+      "fetch_time": "08:09:56",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_512690": {
+      "record_count": 243,
+      "fetch_time": "08:09:58",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_515050": {
+      "record_count": 243,
+      "fetch_time": "08:09:58",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_512100": {
+      "record_count": 242,
+      "fetch_time": "08:10:00",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    },
+    "etf_hist_562580": {
+      "record_count": 242,
+      "fetch_time": "08:10:06",
+      "source": "eastmoney",
+      "columns": [
+        "date",
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "amplitude",
+        "change_pct",
+        "change_amt",
+        "turn_over_rate"
+      ]
+    }
+  },
+  "fetch_time": "2026-06-17T08:10:50.845086"
 }

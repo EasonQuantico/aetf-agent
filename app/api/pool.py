@@ -13,6 +13,23 @@ import os
 import asyncio
 import threading
 from datetime import datetime
+
+from pathlib import Path
+import pandas as pd
+
+def _load_latest_daily_parquet(prefix: str):
+    cache_dir = Path('database/daily_cache')
+    if not cache_dir.exists():
+        return None
+    files = sorted(cache_dir.glob(f'{prefix}_*.parquet'), reverse=True)
+    for path in files:
+        try:
+            df = pd.read_parquet(path)
+            if not df.empty:
+                return df
+        except Exception:
+            continue
+    return None
 from loguru import logger
 
 from core.data.pool.config import PoolConfig
@@ -89,6 +106,10 @@ async def get_etf_pool(
         if len(df) > n:
             df = df.head(n)
         items = _safe_serialize(df)
+        if not items:
+            latest = _load_latest_daily_parquet('etf_pool')
+            if latest is not None:
+                items = _safe_serialize(latest)
         return {
             "items": items,
             "total": len(items),
@@ -108,6 +129,7 @@ async def get_stock_pool(
     force_refresh: bool = Query(False, description="强制刷新，清除缓存重新获取"),
 ):
     """获取个股数据池 — 从ETF数据池的ETF中筛选重复个股"""
+    original_min_repeat = _stock_pool.config.stock_min_repeat
     try:
         etf_meta = {}
         if etf_codes:
@@ -130,6 +152,8 @@ async def get_stock_pool(
                 }
             logger.info(f"Stock pool: using {len(codes)} ETFs from ETF pool")
 
+        # 临时修改配置（避免并发问题）
+        original_min_repeat = _stock_pool.config.stock_min_repeat
         _stock_pool.config.stock_min_repeat = min_repeat
         total_etfs = len(codes)
 
@@ -142,14 +166,26 @@ async def get_stock_pool(
         _update_progress("stock_fetch", 0, total_etfs,
                        f"正在从{total_etfs}只ETF中筛选个股（预计1-2分钟）...")
 
-        df = await asyncio.to_thread(
-            _stock_pool.extract_stocks_from_etfs, etf_codes=codes, etf_meta=etf_meta, force_refresh=force_refresh
-        )
+        try:
+            df = await asyncio.wait_for(asyncio.to_thread(_stock_pool.extract_stocks_from_etfs, etf_codes=codes, etf_meta=etf_meta, force_refresh=force_refresh), timeout=180)
+        except asyncio.TimeoutError:
+            logger.warning('Stock pool extraction timed out, using cache')
+            df = pd.DataFrame()
+        except Exception as extract_err:
+            logger.warning(f'Stock pool extraction failed: {extract_err}')
+            df = pd.DataFrame()
 
         _stock_pool._progress_callback = None
         _reset_progress()
+        _stock_pool.config.stock_min_repeat = original_min_repeat
 
         items = _safe_serialize(df)
+        if not items:
+            latest_cache = _load_latest_daily_parquet('stock_pool')
+            if latest_cache is not None:
+                logger.warning('Stock pool: using latest daily cache after failed extraction')
+                items = _safe_serialize(latest_cache)
+
         return {
             "items": items,
             "total": len(items),
@@ -157,24 +193,54 @@ async def get_stock_pool(
             "generated_at": datetime.now().isoformat(),
         }
     except HTTPException:
+        _stock_pool.config.stock_min_repeat = original_min_repeat
         _reset_progress()
         raise
     except Exception as e:
+        _stock_pool.config.stock_min_repeat = original_min_repeat
         _reset_progress()
-        logger.error(f"Stock pool endpoint failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Stock pool refresh failed, falling back to cache: {e}")
+        items = []
+        try:
+            items = _safe_serialize(_stock_pool.extract_stocks_from_etfs(etf_codes=codes, etf_meta=etf_meta, force_refresh=False))
+        except Exception as fallback_err:
+            logger.warning(f"Stock pool cache fallback failed: {fallback_err}")
+        if not items:
+            latest_cache = _load_latest_daily_parquet('stock_pool')
+            if latest_cache is not None:
+                items = _safe_serialize(latest_cache)
+        return {
+            "items": items,
+            "total": len(items),
+            "etf_count": len(codes),
+            "generated_at": datetime.now().isoformat(),
+            "warning": str(e),
+        }
 
 
 def _safe_serialize(df) -> list:
     """安全序列化DataFrame为JSON"""
     import math
+    import numpy as np
     items = df.to_dict(orient="records") if not df.empty else []
     for item in items:
         for k, v in item.items():
+            # 处理浮点数 NaN/Inf
             if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
                 item[k] = None
-            elif hasattr(v, 'item'):
-                item[k] = v.item() if not math.isnan(v.item()) else None
+            # 处理 numpy 标量类型
+            elif isinstance(v, (np.integer, np.floating, np.bool_)):
+                try:
+                    converted = v.item()
+                    if isinstance(converted, float) and (math.isnan(converted) or math.isinf(converted)):
+                        item[k] = None
+                    else:
+                        item[k] = converted
+                except (ValueError, TypeError):
+                    item[k] = str(v)
+            # 处理 numpy 数组
+            elif isinstance(v, np.ndarray):
+                item[k] = v.tolist()
     return items
 
 

@@ -26,6 +26,36 @@ class BacktestEngine:
         self.provider = get_data_provider()
         self.metrics = MetricsCalculator()
 
+    def _validate_signals(self, signals: pd.DataFrame) -> tuple[bool, str]:
+        """验证信号数据质量
+        
+        Returns:
+            (is_valid, error_message)
+        """
+        if signals is None or signals.empty:
+            return False, "信号数据为空"
+        
+        required_columns = ["date", "signal"]
+        missing_cols = [col for col in required_columns if col not in signals.columns]
+        if missing_cols:
+            return False, f"信号数据缺少必要列: {missing_cols}"
+        
+        # 检查是否有价格列
+        if "price" not in signals.columns and "close" not in signals.columns:
+            return False, "信号数据缺少价格列（price 或 close）"
+        
+        # 检查信号值是否有效
+        valid_signals = {"buy", "sell", "hold"}
+        invalid_signals = signals[~signals["signal"].isin(valid_signals)]["signal"].unique()
+        if len(invalid_signals) > 0:
+            logger.warning(f"发现无效信号值: {invalid_signals}")
+        
+        # 检查数据量
+        if len(signals) < 10:
+            return False, f"信号数据量过少: {len(signals)} 条（建议至少 10 条）"
+        
+        return True, ""
+
     def run_single(
         self,
         code: str,
@@ -34,6 +64,8 @@ class BacktestEngine:
         commission_rate: Optional[float] = None,
         transfer_fee_rate: Optional[float] = None,
         slippage_rate: Optional[float] = None,
+        reserve_cash_ratio: Optional[float] = None,
+        buy_allocation_ratio: Optional[float] = None,
     ) -> dict:
         """单只 ETF 回测
 
@@ -44,11 +76,22 @@ class BacktestEngine:
             commission_rate: 佣金率
             transfer_fee_rate: 过户费率
             slippage_rate: 滑点率
+            reserve_cash_ratio: 保护红线比例
+            buy_allocation_ratio: 单次买入占总资金比例 (1.0 = 全仓)
 
         Returns:
             回测结果 dict
         """
+        # 数据质量检查
+        is_valid, error_msg = self._validate_signals(signals)
+        if not is_valid:
+            return {"error": error_msg}
+        
         capital = initial_capital or backtest_config.initial_capital
+        reserve_ratio = reserve_cash_ratio if reserve_cash_ratio is not None else 0.10
+        reserve_ratio = max(0.0, min(0.95, float(reserve_ratio)))
+        buy_ratio = buy_allocation_ratio if buy_allocation_ratio is not None else 1.0
+        buy_ratio = max(0.01, min(1.0, float(buy_ratio)))
         broker = SimulatedBroker(
             initial_capital=capital,
             commission_rate=commission_rate or backtest_config.commission_rate,
@@ -70,7 +113,16 @@ class BacktestEngine:
             # 执行交易
             if signal == "buy":
                 if code not in broker.positions:
-                    broker.buy(code, price, timestamp=date)
+                    min_reserve = capital * reserve_ratio
+                    # 可投资金额 = (总资金 - 保护红线) * 买入比例
+                    available = max(0.0, broker.cash - min_reserve)
+                    max_invest = available * buy_ratio
+                    est_cost = price * (1 + broker.slippage_rate + broker.commission_rate + (broker.transfer_fee_rate if (str(code).strip().startswith('6') or str(code).strip()[:2] in ('51','56','58')) else 0))
+                    max_quantity = int(max_invest // (est_cost * broker.lot_size)) * broker.lot_size
+                    if max_quantity <= 0 and broker.cash - min_reserve >= est_cost * broker.lot_size:
+                        max_quantity = broker.lot_size
+                    if max_quantity > 0:
+                        broker.buy(code, price, quantity=max_quantity, timestamp=date)
             elif signal == "sell":
                 if code in broker.positions:
                     broker.sell(code, price, timestamp=date)
@@ -177,7 +229,8 @@ class BacktestEngine:
                 # 等权买入
                 n_codes = len(prices)
                 if n_codes > 0:
-                    target_per_etf = capital / n_codes
+                    current_value = broker.get_portfolio_value(prices)
+                    target_per_etf = current_value / n_codes
                     for code, price in prices.items():
                         if code in broker.positions:
                             # 调仓

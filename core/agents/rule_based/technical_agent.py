@@ -70,6 +70,8 @@ class TechnicalAgent:
         buy_score = 0
         sell_score = 0
         total_weight = 0
+        rsi_sig = None
+        macd_sig = None
 
         # RSI 分析
         if tech.rsi_14 is not None:

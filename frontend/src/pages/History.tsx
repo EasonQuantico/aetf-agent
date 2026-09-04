@@ -1,18 +1,18 @@
 import { useState, useEffect } from 'react';
-import { Card, Table, Tabs, Button, Popconfirm, message, Empty, Alert } from 'antd';
-import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Card, Table, Tabs, Button, Popconfirm, message, Empty, Alert, Tag, Space } from 'antd';
+import { DeleteOutlined, ReloadOutlined, CloudOutlined, SaveOutlined } from '@ant-design/icons';
 import { historyApi, type HistoryRecord } from '../services/api';
 
 const modules = [
-  { key: 'stock_analysis', label: '个股分析' },
-  { key: 'etf_pool', label: 'ETF数据池' },
-  { key: 'stock_pool', label: '个股数据池' },
-  { key: 'hot_stocks', label: '热门选股' },
-  { key: 'backtest', label: '回测报告' },
+  { key: 'etf_pool', label: 'ETF数据池', autoSave: true },
+  { key: 'stock_pool', label: '个股数据池', autoSave: true },
+  { key: 'stock_analysis', label: '个股分析', autoSave: false },
+  { key: 'score_table', label: '评分汇总', autoSave: false },
+  { key: 'backtest', label: '回测报告', autoSave: false },
 ];
 
 export default function History() {
-  const [activeModule, setActiveModule] = useState('stock_analysis');
+  const [activeModule, setActiveModule] = useState('etf_pool');
   const [records, setRecords] = useState<HistoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -40,6 +40,9 @@ export default function History() {
     }
   };
 
+  const currentModule = modules.find(m => m.key === activeModule);
+  const isAutoSave = currentModule?.autoSave ?? false;
+
   const columns = [
     { title: '文件名', dataIndex: 'filename', key: 'filename' },
     { title: '标签', dataIndex: 'label', key: 'label', render: (v: string) => v || '--' },
@@ -48,16 +51,17 @@ export default function History() {
       title: '操作',
       key: 'action',
       render: (_: any, record: HistoryRecord) => (
-        <Popconfirm title="确定删除？" onConfirm={() => handleDelete(record.filename)}>
-          <Button icon={<DeleteOutlined />} size="small" danger />
-        </Popconfirm>
+        <Space>
+          <Popconfirm title="确定删除？" onConfirm={() => handleDelete(record.filename)}>
+            <Button icon={<DeleteOutlined />} size="small" danger />
+          </Popconfirm>
+        </Space>
       ),
     },
   ];
 
   return (
     <div>
-      {/* 执行说明 */}
       <Alert
         type="info"
         showIcon
@@ -65,21 +69,51 @@ export default function History() {
         message="历史记录使用说明"
         description={
           <div>
-            <p><strong>功能：</strong>查看和管理历史数据记录，包括个股分析报告、每日数据池快照、回测结果等。</p>
-            <p><strong>操作：</strong>选择模块标签查看对应记录 → 点击「刷新」更新列表 → 点击删除按钮移除记录。</p>
-            <p><strong>自动保存：</strong>每日数据池刷新后自动保存，个股分析完成后可手动保存。</p>
+            <p><strong>数据池（ETF/个股）：</strong>每日收盘后自动更新，保存最近A股交易日数据。</p>
+            <p><strong>其他模块（个股分析/评分汇总/回测报告）：</strong>在对应功能页面查询后，点击「保存」按钮手动保存结果。可自由保存或删除。</p>
+            <p><strong>操作：</strong>选择模块标签查看记录 → 点击「刷新」更新列表 → 点击删除按钮移除记录。</p>
           </div>
         }
       />
       <Card>
-        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
+        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Tabs
             activeKey={activeModule}
             onChange={setActiveModule}
-            items={modules.map(m => ({ key: m.key, label: m.label }))}
+            items={modules.map(m => ({
+              key: m.key,
+              label: (
+                <Space>
+                  {m.label}
+                  {m.autoSave && <Tag color="green" style={{ marginLeft: 4 }}>自动</Tag>}
+                </Space>
+              ),
+            }))}
           />
           <Button icon={<ReloadOutlined />} onClick={fetchRecords}>刷新</Button>
         </div>
+        {isAutoSave && (
+          <Alert
+            type="success"
+            showIcon
+            icon={<CloudOutlined />}
+            message="该数据池每日收盘后自动更新"
+            description="系统会在每个交易日收盘后自动获取最新数据并保存，无需手动操作。"
+            style={{ marginBottom: 16 }}
+            closable
+          />
+        )}
+        {!isAutoSave && (
+          <Alert
+            type="warning"
+            showIcon
+            icon={<SaveOutlined />}
+            message="手动保存模式"
+            description="请在对应功能页面（个股分析/评分汇总/回测报告）查询数据后，点击页面上的「保存到历史」按钮保存结果。"
+            style={{ marginBottom: 16 }}
+            closable
+          />
+        )}
         <Table
           columns={columns}
           dataSource={records}

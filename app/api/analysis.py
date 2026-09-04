@@ -362,7 +362,7 @@ async def analyze_stock(
         if market_cap:
             try:
                 market_cap = float(market_cap) / 1e8 if float(market_cap) > 1e6 else float(market_cap)
-            except:
+            except (ValueError, TypeError):
                 market_cap = None
 
         state = ETFState(

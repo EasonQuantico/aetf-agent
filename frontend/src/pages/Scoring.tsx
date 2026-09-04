@@ -1,12 +1,13 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Card, Row, Col, Select, Spin, Statistic, message, Table, Tag, Space, Tooltip, Alert } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { Card, Row, Col, Select, Spin, Statistic, message, Table, Tag, Space, Tooltip, Alert, Button } from 'antd';
+import { ReloadOutlined, SaveOutlined } from '@ant-design/icons';
 import ReactECharts from 'echarts-for-react';
-import { scoringApi, type ScoringResult, type IndustryData } from '../services/api';
+import { scoringApi, historyApi, type ScoringResult, type IndustryData } from '../services/api';
 
 export default function Scoring() {
   const [poolType, setPoolType] = useState<'etf' | 'stock'>('etf');
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [poolData, setPoolData] = useState<ScoringResult | null>(null);
   const [industryData, setIndustryData] = useState<IndustryData[]>([]);
 
@@ -21,15 +22,40 @@ export default function Scoring() {
       setPoolData(poolRes.data);
       setIndustryData(indRes.data.industries);
       hide();
-    } catch {
+      message.success('评分数据加载完成');
+    } catch (err: any) {
       hide();
-      message.error('获取评分数据失败');
+      const detail = err?.response?.data?.detail || err?.message || '未知错误';
+      if (err?.response?.status === 404) {
+        message.warning(`暂无缓存数据：${detail}`);
+        setPoolData(null);
+        setIndustryData([]);
+      } else {
+        message.error(`获取评分数据失败：${detail}`);
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => { fetchData(); }, [poolType]);
+
+  const handleSave = async () => {
+    if (!poolData) {
+      message.warning('暂无评分数据可保存');
+      return;
+    }
+    setSaving(true);
+    try {
+      const label = `${poolType === 'etf' ? 'ETF' : '个股'}评分_${new Date().toISOString().slice(0, 10)}`;
+      await historyApi.save('score_table', label, poolData);
+      message.success('已保存到历史记录');
+    } catch {
+      message.error('保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const industryPieOption = useMemo(() => ({
     tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
@@ -128,7 +154,7 @@ export default function Scoring() {
 
   const recPieOption = useMemo(() => {
     if (!poolData?.recommendation_counts) return null;
-    const counts = poolData.recommendation_counts;
+    const counts = poolData.recommendation_counts ?? {};
     return {
       tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
       series: [{
@@ -145,7 +171,7 @@ export default function Scoring() {
 
   const industryScoreBarOption = useMemo(() => {
     if (!poolData?.industry_avg_score) return null;
-    const scores = poolData.industry_avg_score;
+    const scores = poolData.industry_avg_score ?? {};
     const industries = Object.keys(scores);
     if (industries.length === 0) return null;
     return {
@@ -188,6 +214,16 @@ export default function Scoring() {
             <Select.Option value="stock">个股数据池</Select.Option>
           </Select>
           <ReloadOutlined onClick={fetchData} style={{ cursor: 'pointer', fontSize: 18 }} />
+          {poolData && (
+            <Button
+              type="primary"
+              icon={<SaveOutlined />}
+              onClick={handleSave}
+              loading={saving}
+            >
+              保存到历史
+            </Button>
+          )}
         </Space>
       </Card>
 

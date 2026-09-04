@@ -3,6 +3,7 @@
 信号汇总/权重分配（规则） + 最终建议（LLM 解释）
 """
 
+import json
 from typing import Optional
 from loguru import logger
 
@@ -81,7 +82,7 @@ class PortfolioManagerAgent:
         if signals.valuation:
             val_score = 0.0
             if signals.valuation.pe_percentile is not None:
-                val_score = 1 - signals.valuation.pe_percentile / 50  # 低分位 → 正
+                val_score = 1 - signals.valuation.pe_percentile / 100  # 低分位 → 正
             agent_signals["valuation"] = {"signal": "rule_based", "value": val_score}
 
         # 加入风险信号
@@ -161,6 +162,3 @@ class PortfolioManagerAgent:
             confidence=round(confidence, 4),
             reasoning=reasoning,
         )
-
-
-import json

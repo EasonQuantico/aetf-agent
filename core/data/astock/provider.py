@@ -9,7 +9,7 @@ import os
 import socket
 import pandas as pd
 import numpy as np
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime, timedelta
 from loguru import logger
 import concurrent.futures
@@ -162,6 +162,52 @@ class AStockDataProvider:
     def __init__(self):
         if ak is None:
             raise ImportError("akshare 未安装，请执行: pip install akshare")
+        
+        # 初始化数据健康监控器
+        try:
+            from core.data.health_monitor import get_health_monitor
+            self._health_monitor = get_health_monitor()
+        except Exception as e:
+            logger.warning(f"数据健康监控器初始化失败: {e}")
+            self._health_monitor = None
+
+    def _get_sorted_sources(self, default_sources: List[str]) -> List[str]:
+        """根据数据源健康状态排序，优先使用成功率高的数据源
+        
+        Args:
+            default_sources: 默认数据源列表（按原始优先级）
+            
+        Returns:
+            排序后的数据源列表，成功率高的在前，但预加载缓存始终优先
+        """
+        if not self._health_monitor:
+            return default_sources
+        
+        # 分离预加载缓存和其他数据源
+        cache_sources = [s for s in default_sources if s == "prefetch_cache"]
+        other_sources = [s for s in default_sources if s != "prefetch_cache"]
+        
+        # 获取每个数据源的成功率
+        source_scores = []
+        for source in other_sources:
+            stats = self._health_monitor.get_source_stats(source)
+            if stats and stats.total_requests > 0:
+                # 使用成功率作为分数，但给予新数据源一定优势（避免冷启动问题）
+                success_rate = stats.success_rate
+                # 如果请求次数少于5次，给予默认分数0.5（避免小样本偏差）
+                if stats.total_requests < 5:
+                    success_rate = max(success_rate, 0.5)
+                source_scores.append((source, success_rate))
+            else:
+                # 没有历史数据，给予默认分数0.5
+                source_scores.append((source, 0.5))
+        
+        # 按成功率降序排序
+        source_scores.sort(key=lambda x: x[1], reverse=True)
+        sorted_sources = [s for s, _ in source_scores]
+        
+        # 预加载缓存始终优先
+        return cache_sources + sorted_sources
 
     # ==================== 行情层 ====================
 
@@ -181,6 +227,50 @@ class AStockDataProvider:
             logger.warning(f"{getattr(fn, '__name__', str(fn))} 超时({_timeout}s)")
             return None
 
+    def _call_with_timeout_and_monitor(self, fn, source_name: str, *args, _timeout=25, **kwargs):
+        """带超时的同步调用，并记录监控数据
+        
+        _timeout: 超时秒数（下划线前缀避免与 fn 参数冲突）
+        source_name: 数据源名称，用于监控记录
+        """
+        import time
+        start_time = time.time()
+        
+        try:
+            result = self._call_with_timeout(fn, *args, _timeout=_timeout, **kwargs)
+            response_time = time.time() - start_time
+            
+            if result is None:
+                # 超时或返回None
+                if self._health_monitor:
+                    self._health_monitor.record_request(
+                        source=source_name,
+                        success=False,
+                        response_time=response_time,
+                        error="超时或返回空结果"
+                    )
+                return None
+            
+            # 成功获取数据
+            if self._health_monitor:
+                self._health_monitor.record_request(
+                    source=source_name,
+                    success=True,
+                    response_time=response_time
+                )
+            return result
+            
+        except Exception as e:
+            response_time = time.time() - start_time
+            if self._health_monitor:
+                self._health_monitor.record_request(
+                    source=source_name,
+                    success=False,
+                    response_time=response_time,
+                    error=str(e)
+                )
+            raise
+
     def _get_prefetch_store(self):
         """延迟获取预加载存储实例"""
         try:
@@ -195,27 +285,29 @@ class AStockDataProvider:
     def get_etf_spot(self) -> pd.DataFrame:
         """获取 ETF 实时行情快照
 
-        优先级：新浪 → 东财 → 返回空DataFrame（标注数据不可用）
+        优先级：基于数据源健康状态动态排序，预加载缓存始终优先
         """
-        # 尝试1: 新浪数据源
         # 预加载缓存优先
         _store = self._get_prefetch_store()
         if _store is not None:
             cached = _store.get("etf_spot")
             if cached is not None and not cached.empty:
                 logger.debug("ETF行情: 从预加载缓存返回")
+                if self._health_monitor:
+                    self._health_monitor.record_request(
+                        source="prefetch_cache",
+                        success=True,
+                        response_time=0.0
+                    )
                 return cached
 
-        try:
-            result = self._call_with_timeout(
-                ak.fund_etf_category_sina, symbol="ETF基金", _timeout=25
-            )
-            if result is None:
-                raise TimeoutError("新浪数据源获取超时")
-            df = result
-            if not df.empty:
-                # 新浪列名映射（兼容多种列名格式）
-                col_map = {
+        # 定义数据源配置：源名称 -> (函数, 参数, 列名映射)
+        source_configs = {
+            "sina_etf_spot": {
+                "func": ak.fund_etf_category_sina,
+                "kwargs": {"symbol": "ETF基金"},
+                "timeout": 25,
+                "col_map": {
                     "代码": "code", "名称": "name", "最新价": "current_price",
                     "涨跌额": "change_amt", "涨跌幅": "change_pct",
                     "成交量": "volume", "成交额": "amount",
@@ -223,46 +315,62 @@ class AStockDataProvider:
                     "最高价": "high", "最高": "high",
                     "最低价": "low", "最低": "low",
                     "昨收": "close", "买入": "buy_price", "卖出": "sell_price",
-                }
-                # 只映射存在的列（避免重复映射冲突）
-                rename_map = {k: v for k, v in col_map.items() if k in df.columns}
-                # 避免一个目标列名被多个源列覆盖
-                used_targets = set()
-                final_map = {}
-                for k, v in rename_map.items():
-                    if v not in used_targets:
-                        final_map[k] = v
-                        used_targets.add(v)
-                df = df.rename(columns=final_map)
-                # 清理代码（去掉 sz/sh 前缀）
-                df["code"] = df["code"].apply(_clean_code)
-                logger.info(f"新浪 ETF 行情获取成功: {len(df)} 只")
-                return df
-        except Exception as e:
-            logger.warning(f"新浪 ETF 行情获取失败: {e}")
-
-        # 尝试2: 东财数据源
-        try:
-            result = self._call_with_timeout(ak.fund_etf_spot_em, _timeout=25)
-            if result is None:
-                raise TimeoutError("东财数据源获取超时")
-            df = result
-            if not df.empty:
-                col_map = {
+                },
+            },
+            "eastmoney_etf_spot": {
+                "func": ak.fund_etf_spot_em,
+                "kwargs": {},
+                "timeout": 25,
+                "col_map": {
                     "代码": "code", "名称": "name", "最新价": "current_price",
                     "涨跌额": "change_amt", "涨跌幅": "change_pct",
                     "成交量": "volume", "成交额": "amount",
                     "开盘价": "open", "最高价": "high", "最低价": "low",
                     "昨收": "close", "换手率": "turn_over_rate",
-                }
-                df = df.rename(columns=col_map)
-                logger.info(f"东财 ETF 行情获取成功: {len(df)} 只")
-                return df
-        except Exception as e:
-            logger.warning(f"东财 ETF 行情获取失败: {e}")
+                },
+            },
+        }
+
+        # 获取排序后的数据源（排除缓存）
+        default_sources = ["sina_etf_spot", "eastmoney_etf_spot"]
+        sorted_sources = self._get_sorted_sources(default_sources)
+
+        # 遍历排序后的数据源
+        for source_name in sorted_sources:
+            config = source_configs.get(source_name)
+            if not config:
+                continue
+            
+            try:
+                result = self._call_with_timeout_and_monitor(
+                    config["func"], source_name, _timeout=config["timeout"], **config["kwargs"]
+                )
+                if result is None:
+                    raise TimeoutError(f"{source_name} 数据源获取超时")
+                df = result
+                if not df.empty:
+                    # 列名映射（兼容多种列名格式）
+                    col_map = config["col_map"]
+                    # 只映射存在的列（避免重复映射冲突）
+                    rename_map = {k: v for k, v in col_map.items() if k in df.columns}
+                    # 避免一个目标列名被多个源列覆盖
+                    used_targets = set()
+                    final_map = {}
+                    for k, v in rename_map.items():
+                        if v not in used_targets:
+                            final_map[k] = v
+                            used_targets.add(v)
+                    df = df.rename(columns=final_map)
+                    # 清理代码（去掉 sz/sh 前缀）
+                    df["code"] = df["code"].apply(_clean_code)
+                    logger.info(f"{source_name} ETF 行情获取成功: {len(df)} 只")
+                    return df
+            except Exception as e:
+                logger.warning(f"{source_name} ETF 行情获取失败: {e}")
+                continue
 
         # 所有数据源均失败，返回空DataFrame并记录警告
-        logger.error("ETF 行情数据获取失败：所有数据源（新浪、东财）均不可用，网络可能存在问题")
+        logger.error("ETF 行情数据获取失败：所有数据源均不可用，网络可能存在问题")
         return pd.DataFrame()
 
     def _get_builtin_etf_spot(self) -> pd.DataFrame:
@@ -284,7 +392,7 @@ class AStockDataProvider:
     ) -> pd.DataFrame:
         """获取 ETF 历史K线
 
-        优先级：东财 → 新浪 → 返回空DataFrame（标注数据不可用）
+        优先级：基于数据源健康状态动态排序，预加载缓存始终优先
         """
         # 预加载缓存优先
         _store = self._get_prefetch_store()
@@ -292,6 +400,12 @@ class AStockDataProvider:
             cached = _store.get(f"etf_hist_{_clean_code(code)}")
             if cached is not None and not cached.empty:
                 logger.debug(f"ETF K线: 从预加载缓存返回 {code}")
+                if self._health_monitor:
+                    self._health_monitor.record_request(
+                        source="prefetch_cache",
+                        success=True,
+                        response_time=0.0
+                    )
                 return cached
 
         code = _clean_code(code)
@@ -301,10 +415,11 @@ class AStockDataProvider:
         if not end_date:
             end_date = datetime.now().strftime("%Y%m%d")
 
-        # 尝试1: 东财 K 线（数据最全）
-        try:
-            result = self._call_with_timeout(
-                ak.fund_etf_hist_em,
+        # 定义数据源配置
+        def try_eastmoney():
+            """尝试东财K线"""
+            result = self._call_with_timeout_and_monitor(
+                ak.fund_etf_hist_em, "eastmoney_etf_hist",
                 symbol=code, period=period,
                 start_date=start_date, end_date=end_date,
                 adjust=adjust, _timeout=20,
@@ -322,26 +437,76 @@ class AStockDataProvider:
                 }
                 df = df.rename(columns=col_map)
                 return df
-        except Exception as e:
-            logger.debug(f"东财K线获取失败 {code}: {e}")
+            raise ValueError("东财K线数据为空")
 
-        # 尝试2: 新浪 K 线
-        try:
+        def try_sina():
+            """尝试新浪K线"""
             # 新浪用 sh/sz 前缀
             symbol = f"sh{code}" if code.startswith(("5", "6")) else f"sz{code}"
-            df = ak.fund_etf_hist_sina(symbol=symbol)
-            if not df.empty:
-                col_map = {
-                    "date": "date", "open": "open", "high": "high",
-                    "low": "low", "close": "close", "volume": "volume",
-                }
-                df = df.rename(columns=col_map)
-                return df
-        except Exception as e:
-            logger.debug(f"新浪K线获取失败 {code}: {e}")
+            import time
+            start_time = time.time()
+            try:
+                df = ak.fund_etf_hist_sina(symbol=symbol)
+                response_time = time.time() - start_time
+                if not df.empty:
+                    col_map = {
+                        "date": "date", "open": "open", "high": "high",
+                        "low": "low", "close": "close", "volume": "volume",
+                    }
+                    df = df.rename(columns=col_map)
+                    if self._health_monitor:
+                        self._health_monitor.record_request(
+                            source="sina_etf_hist",
+                            success=True,
+                            response_time=response_time
+                        )
+                    return df
+                else:
+                    if self._health_monitor:
+                        self._health_monitor.record_request(
+                            source="sina_etf_hist",
+                            success=False,
+                            response_time=response_time,
+                            error="数据为空"
+                        )
+                    raise ValueError("新浪K线数据为空")
+            except Exception as e:
+                response_time = time.time() - start_time
+                if self._health_monitor:
+                    self._health_monitor.record_request(
+                        source="sina_etf_hist",
+                        success=False,
+                        response_time=response_time,
+                        error=str(e)
+                    )
+                raise
+
+        # 数据源映射
+        source_configs = {
+            "eastmoney_etf_hist": try_eastmoney,
+            "sina_etf_hist": try_sina,
+        }
+
+        # 获取排序后的数据源
+        default_sources = ["eastmoney_etf_hist", "sina_etf_hist"]
+        sorted_sources = self._get_sorted_sources(default_sources)
+
+        # 遍历排序后的数据源
+        for source_name in sorted_sources:
+            try_func = source_configs.get(source_name)
+            if not try_func:
+                continue
+            try:
+                df = try_func()
+                if df is not None and not df.empty:
+                    logger.info(f"{source_name} ETF K线获取成功 {code}: {len(df)} 条")
+                    return df
+            except Exception as e:
+                logger.debug(f"{source_name} K线获取失败 {code}: {e}")
+                continue
 
         # 所有数据源均失败，返回空DataFrame并记录警告
-        logger.error(f"ETF {code} 历史K线数据获取失败：所有数据源（东财、新浪）均不可用")
+        logger.error(f"ETF {code} 历史K线数据获取失败：所有数据源均不可用")
         return pd.DataFrame()
 
     def get_stock_hist(
@@ -354,8 +519,14 @@ class AStockDataProvider:
     ) -> pd.DataFrame:
         """获取个股历史K线
 
-        使用东财数据源获取A股历史K线数据
+        使用东财数据源获取A股历史K线数据，腾讯API获取美股/港股K线
         """
+        code_raw = str(code).strip()
+
+        # 美股代码（纯字母，如 AAPL, NVDA）
+        if code_raw.isalpha():
+            return self._get_us_stock_hist(code_raw.upper(), start_date, end_date)
+
         code = _clean_code(code)
 
         if not start_date:
@@ -365,8 +536,8 @@ class AStockDataProvider:
 
         # 尝试: 东财 K 线
         try:
-            result = self._call_with_timeout(
-                ak.stock_zh_a_hist,
+            result = self._call_with_timeout_and_monitor(
+                ak.stock_zh_a_hist, "eastmoney_stock_hist",
                 symbol=code, period=period,
                 start_date=start_date, end_date=end_date,
                 adjust=adjust, _timeout=20,
@@ -468,34 +639,6 @@ class AStockDataProvider:
                             logger.debug(f"个股行情: 从预加载缓存返回 {_clean}")
                             return self._build_quote_dict(r)
 
-        code_raw = code.strip()
-        # 去掉市场前缀
-        clean = code_raw
-        if clean.startswith(("sz", "sh", "SZ", "SH")):
-            clean = clean[2:]
-        clean = clean.strip()
-
-        # 如果输入不是数字（是股票名称），尝试通过名称搜索代码
-        if not clean.isdigit():
-            logger.info(f"输入不是数字代码，尝试通过名称搜索: {clean}")
-            searched_code = self._search_stock_by_name(clean)
-            if searched_code:
-                clean = searched_code
-                logger.info(f"名称搜索成功，使用代码: {clean}")
-            else:
-                logger.warning(f"名称搜索失败，未找到股票: {clean}")
-                return {}
-
-        # 判断是否为港股（5位数字）
-        is_hk = clean.isdigit() and len(clean) == 5
-
-        # === 港股路径（保持5位代码，不补零） ===
-        if is_hk:
-            return self._get_hk_quote(clean)
-
-        # === A股/ETF 路径（补零到6位） ===
-        code = clean.zfill(6)
-
         # === A股/ETF 路径 ===
         # 方案1: 腾讯API（稳定直连，优先使用）
         try:
@@ -507,7 +650,7 @@ class AStockDataProvider:
 
         # 方案2: 新浪数据源（akshare stock_zh_a_spot，可能被封）
         try:
-            df = self._call_with_timeout(ak.stock_zh_a_spot, _timeout=15)
+            df = self._call_with_timeout_and_monitor(ak.stock_zh_a_spot, "sina_stock_quote", _timeout=15)
             if df is not None and not df.empty:
                 code_col = "代码" if "代码" in df.columns else "code"
                 df[code_col] = df[code_col].astype(str).str.strip()
@@ -533,7 +676,7 @@ class AStockDataProvider:
 
         # 方案4: akshare 全量行情降级（stock_zh_a_spot_em）
         try:
-            df = self._call_with_timeout(ak.stock_zh_a_spot_em, _timeout=60)
+            df = self._call_with_timeout_and_monitor(ak.stock_zh_a_spot_em, "akshare_stock_quote", _timeout=60)
             if df is not None and not df.empty:
                 code_col = "代码" if "代码" in df.columns else "code"
                 df[code_col] = df[code_col].astype(str).str.strip()
@@ -547,7 +690,7 @@ class AStockDataProvider:
 
         # 方案4.5: 雪球数据源（stock_individual_spot_xq）
         try:
-            df = self._call_with_timeout(ak.stock_individual_spot_xq, symbol=code, _timeout=15)
+            df = self._call_with_timeout_and_monitor(ak.stock_individual_spot_xq, "xueqiu_stock_quote", symbol=code, _timeout=15)
             if df is not None and not df.empty:
                 # 雪球返回的是单行数据
                 if isinstance(df, pd.DataFrame) and not df.empty:
@@ -580,7 +723,7 @@ class AStockDataProvider:
 
                 # 方案5: akshare 单股接口（stock_individual_info_em）
         try:
-            df = self._call_with_timeout(ak.stock_individual_info_em, symbol=code, _timeout=15)
+            df = self._call_with_timeout_and_monitor(ak.stock_individual_info_em, "akshare_stock_info", symbol=code, _timeout=15)
             if df is not None and not df.empty:
                 info = {}
                 for _, row in df.iterrows():
@@ -766,6 +909,12 @@ class AStockDataProvider:
             # 31: 成交量, 32: 成交额, 33: 换手率, 34: 市盈率
 
             name = parts[1] if len(parts) > 1 else code
+            # 检查市场代码（parts[0]）：A股为 1/2，港股为 100-199，美股为 200+
+            market_code = self._safe_float(parts[0]) if len(parts) > 0 else 0
+            if market_code and market_code < 200:
+                # 市场代码 < 200 是A股/港股，不是美股
+                logger.debug(f"腾讯返回非美股市场数据: {code} market={market_code}")
+                return {}
             current_price = self._safe_float(parts[3]) if len(parts) > 3 else 0
             prev_close = self._safe_float(parts[4]) if len(parts) > 4 else 0
             open_price = self._safe_float(parts[5]) if len(parts) > 5 else 0
@@ -805,6 +954,76 @@ class AStockDataProvider:
             logger.warning(f"腾讯API获取美股失败 {code}: {e}")
             return {}
 
+    def _get_us_stock_hist(self, code: str, start_date: str = "", end_date: str = "") -> pd.DataFrame:
+        """获取美股历史K线（通过腾讯API）
+
+        Args:
+            code: 美股代码（如 AAPL, NVDA）
+            start_date: 起始日期 YYYYMMDD（美股忽略此参数，取最近60天）
+            end_date: 结束日期 YYYYMMDD
+
+        Returns:
+            DataFrame with columns: [date, open, close, high, low, volume]
+        """
+        import requests
+        import json as _json
+
+        try:
+            # 腾讯美股日K线 API
+            url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=us{code},day,,,60,qfq"
+            r = requests.get(url, timeout=15)
+            data = _json.loads(r.text)
+
+            # 解析返回结构: {"code":0,"data":{"usAAPL":{"day":[["2025-01-02","312.5","315.0","316.0","310.0","70000000"],...]}}}
+            stock_data = data.get("data", {})
+            if not stock_data:
+                logger.warning(f"腾讯美股K线无数据: {code}")
+                return pd.DataFrame()
+
+            # 取第一个key的数据
+            first_key = next(iter(stock_data), None)
+            if not first_key:
+                return pd.DataFrame()
+
+            klines = stock_data[first_key].get("day", []) or stock_data[first_key].get("qfqday", [])
+            if not klines:
+                logger.warning(f"腾讯美股K线为空: {code}")
+                return pd.DataFrame()
+
+            rows = []
+            for k in klines:
+                if len(k) >= 6:
+                    try:
+                        open_p = float(k[1])
+                        close_p = float(k[2])
+                        high_p = float(k[3])
+                        low_p = float(k[4])
+                        vol_p = float(k[5])
+                        if close_p > 0:
+                            rows.append({
+                                "date": k[0],
+                                "open": open_p,
+                                "close": close_p,
+                                "high": high_p,
+                                "low": low_p,
+                                "volume": vol_p,
+                            })
+                    except (ValueError, TypeError):
+                        continue
+
+            if not rows:
+                return pd.DataFrame()
+
+            df = pd.DataFrame(rows)
+            df["date"] = pd.to_datetime(df["date"])
+            df = df.sort_values("date").reset_index(drop=True)
+            logger.info(f"美股 {code} K线获取成功: {len(df)} 条")
+            return df
+
+        except Exception as e:
+            logger.warning(f"腾讯美股K线获取失败 {code}: {e}")
+            return pd.DataFrame()
+
     def _build_quote_dict(self, row) -> dict:
         """从 DataFrame 行构建报价字典"""
         return {
@@ -829,7 +1048,7 @@ class AStockDataProvider:
         }
 
     @staticmethod
-    def _safe_float(val) -> float:
+    def _safe_float(val) -> Optional[float]:
         """安全转换为浮点数"""
         if val is None:
             return None
@@ -1203,7 +1422,6 @@ class AStockDataProvider:
 
         try:
             if df is None or df.empty:
-                return pd.DataFrame()
                 return pd.DataFrame()
 
             # 标准化列名
@@ -1663,13 +1881,20 @@ class AStockDataProvider:
                     return _result
 
 
-        # 分离 A 股代码（6位）和港股代码（5位）
+        # 分离 A 股代码（6位）、港股代码（5位）和美股代码（字母）
         a_codes = set()
         hk_codes = set()
+        us_codes = set()
         for c in codes:
             c_clean = c.strip()
-            if len(c_clean) == 5:
-                # 5位代码 → 港股（A股代码固定6位，5位一定是港股）
+            # 去掉市场前缀（sh/sz/SZ/SH）
+            if c_clean.startswith(("sh", "sz", "SH", "SZ")):
+                c_clean = c_clean[2:]
+            if not c_clean:
+                continue
+            if c_clean.isalpha():
+                us_codes.add(c_clean.upper())
+            elif len(c_clean) == 5 and c_clean.isdigit():
                 hk_codes.add(c_clean)
             else:
                 a_codes.add(c_clean.zfill(6))
@@ -1677,6 +1902,32 @@ class AStockDataProvider:
         target_codes_set = a_codes  # A股的目标集合
         # 用字典累积各股票数据，多源合并
         stock_data = {}  # code -> dict
+
+        # === 美股数据源: 逐只调用腾讯API ===
+        if us_codes:
+            us_ok = 0
+            for us_code in list(us_codes)[:20]:
+                try:
+                    quote = self._get_us_stock_quote(us_code)
+                    if quote and quote.get("current_price"):
+                        stock_data[us_code] = {
+                            "code": us_code,
+                            "name": quote.get("name", ""),
+                            "price": quote.get("current_price"),
+                            "change_pct": quote.get("change_pct"),
+                            "turnover_rate": None,
+                            "amount": quote.get("amount"),
+                            "pe_ttm": quote.get("pe_ttm"),
+                            "pb": None,
+                            "main_net": None,
+                            "inflow": None,
+                            "outflow": None,
+                        }
+                        us_ok += 1
+                except Exception:
+                    pass
+            if us_ok > 0:
+                logger.info(f"美股接口获取 {us_ok} 只美股行情")
 
         # === 港股数据源: stock_hk_spot（新浪源，不走东财代理） ===
         if hk_codes:
@@ -1710,7 +1961,7 @@ class AStockDataProvider:
 
         # === 数据源1: stock_fund_flow_individual（最新价+涨跌幅+资金流向） ===
         try:
-            df = self._call_with_timeout(ak.stock_fund_flow_individual, _timeout=60)
+            df = self._call_with_timeout_and_monitor(ak.stock_fund_flow_individual, "tencent_batch_quote", _timeout=60)
             if df is not None and not df.empty:
                 code_col = "股票代码" if "股票代码" in df.columns else "代码"
                 df[code_col] = df[code_col].astype(str).str.strip()
@@ -1792,7 +2043,7 @@ class AStockDataProvider:
 
         # === 数据源3: 新浪（补充仍未覆盖的股票） ===
         try:
-            df = self._call_with_timeout(ak.stock_zh_a_spot, _timeout=60)
+            df = self._call_with_timeout_and_monitor(ak.stock_zh_a_spot, "sina_stock_quote", _timeout=60)
             if df is not None and not df.empty:
                 code_col = "代码" if "代码" in df.columns else "code"
                 df[code_col] = df[code_col].astype(str).str.strip()
@@ -1987,6 +2238,11 @@ class AStockDataProvider:
             dict with keys: return_30d, return_15d, return_7d, return_today, last_trade_date, last_close
         """
         code_raw = code.strip()
+
+        # === 美股路径 ===
+        if code_raw.isalpha():
+            return self._get_us_period_returns(code_raw.upper())
+
         # A股代码固定6位，5位一定是港股
         is_hk = len(code_raw) == 5
 
@@ -2139,6 +2395,48 @@ class AStockDataProvider:
 
         except Exception as e:
             logger.debug(f"港股获取收益失败 {code}: {e}")
+            return {}
+
+    def _get_us_period_returns(self, code: str) -> dict:
+        """获取美股近30日/15日/7日/当日收益
+
+        使用腾讯美股日K线API，获取近60天数据计算收益。
+
+        Args:
+            code: 美股代码（如 AAPL, NVDA）
+
+        Returns:
+            dict with keys: return_30d, return_15d, return_7d, return_today, last_trade_date, last_close
+        """
+        try:
+            df = self._get_us_stock_hist(code)
+            if df is None or df.empty:
+                return {}
+
+            close = pd.to_numeric(df["close"], errors="coerce").dropna()
+            if len(close) == 0:
+                return {}
+
+            result = {}
+            result["last_trade_date"] = df["date"].iloc[-1].strftime("%Y-%m-%d")
+            result["last_close"] = float(close.iloc[-1])
+
+            if len(close) >= 2:
+                result["return_today"] = round((close.iloc[-1] / close.iloc[-2] - 1) * 100, 2)
+            else:
+                result["return_today"] = 0.0
+
+            for days, key in [(7, "return_7d"), (15, "return_15d"), (30, "return_30d")]:
+                if len(close) > days:
+                    result[key] = round((close.iloc[-1] / close.iloc[-(days + 1)] - 1) * 100, 2)
+                else:
+                    result[key] = None
+
+            logger.debug(f"美股获取收益成功 {code}: last_date={result.get('last_trade_date')}")
+            return result
+
+        except Exception as e:
+            logger.debug(f"美股获取收益失败 {code}: {e}")
             return {}
 
     # Class-level cache for batch fund flow data

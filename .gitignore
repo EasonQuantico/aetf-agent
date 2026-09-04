@@ -10,10 +10,26 @@ build/
 *.egg
 
 # Environment
+# 安全策略: 所有 .env 变体一律忽略, 仅 .env.example 作为模板入库
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 env/
+
+# 凭证类文件(绝不允许入库)
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.toml
+.secrets.baseline
+credentials.json
+
+# 测试产物(曾因测试报告原样输出 API Key 导致泄露, 一律不入库)
+tests/test_report*.md
+tests/reports/
 
 # IDE
 .vscode/

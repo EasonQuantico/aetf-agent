@@ -45,10 +45,6 @@ async def scan_etfs(
         max_cap = max_market_cap or etf_filter_config.max_market_cap
         n = top_n or etf_filter_config.top_n_per_sector
 
-        # 行业筛选
-        if industry and industry in INDUSTRIES:
-            pass  # 后面按分类过滤
-
         # 为每只 ETF 分类
         results = []
         for _, row in df.iterrows():

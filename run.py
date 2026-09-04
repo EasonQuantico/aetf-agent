@@ -19,7 +19,18 @@ import os
 import time
 import argparse
 import webbrowser
+import urllib.request
 from pathlib import Path
+
+# ========== 清除代理环境变量 ==========
+# 防止系统代理（如 Clash）拦截 localhost 请求导致 502 错误
+for _proxy_key in [
+    "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
+    "all_proxy", "ALL_PROXY",
+]:
+    os.environ.pop(_proxy_key, None)
+os.environ["NO_PROXY"] = "localhost,127.0.0.1,0.0.0.0"
+os.environ["no_proxy"] = "localhost,127.0.0.1,0.0.0.0"
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
@@ -100,13 +111,18 @@ def start_api(host="0.0.0.0", port=8000):
         time.sleep(1)
 
     print(f"  {GREEN}▶{RESET} API 后端 {DIM}(http://{host}:{port}){RESET}")
+    # 日志输出到文件，便于排查问题
+    log_dir = PROJECT_ROOT / "logs"
+    log_dir.mkdir(exist_ok=True)
+    log_file = open(log_dir / "api.log", "a", encoding="utf-8")
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app",
          "--host", host, "--port", str(port)],
         cwd=str(PROJECT_ROOT),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
     )
+    proc._log_file = log_file  # 保持引用，防止被 GC
     return proc
 
 
@@ -155,7 +171,6 @@ def start_frontend_react(port=5173):
 
 def wait_for_server(port, name="服务", timeout=15):
     """等待服务就绪"""
-    import urllib.request
     print(f"    等待 {name} 就绪", end="", flush=True)
     for i in range(timeout):
         try:
@@ -167,6 +182,48 @@ def wait_for_server(port, name="服务", timeout=15):
             time.sleep(1)
     print(f" {RED}超时{RESET}")
     return False
+
+
+def trigger_data_refresh(port=8000):
+    """启动后自动触发数据预加载，确保数据新鲜度。"""
+    print(f"\n  {BOLD}数据刷新{RESET}")
+    print(f"    正在触发数据预加载", end="", flush=True)
+    try:
+        # 先检查预加载状态
+        req = urllib.request.Request(
+            f"http://localhost:{port}/api/v1/prefetch/status",
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            import json
+            status = json.loads(resp.read())
+            last_date = status.get("fetch_date", "")
+            from datetime import datetime
+            today = datetime.now().strftime("%Y-%m-%d")
+            if last_date == today:
+                print(f" {GREEN}✓ 今日数据已存在，跳过{RESET}")
+                return
+    except Exception:
+        pass
+
+    # 触发预加载
+    try:
+        req = urllib.request.Request(
+            f"http://localhost:{port}/api/v1/prefetch/run",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            data=b"{}",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            import json
+            result = json.loads(resp.read())
+            status = result.get("status", "unknown")
+            if status == "skipped":
+                print(f" {GREEN}✓ 已有最新数据，跳过{RESET}")
+            else:
+                print(f" {GREEN}✓ 预加载已触发 ({status}){RESET}")
+    except Exception as e:
+        print(f" {YELLOW}⚠ 预加载触发失败（不影响启动）: {e}{RESET}")
 
 
 def stop_all(procs):
@@ -182,6 +239,10 @@ def stop_all(procs):
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p.kill()
+        # 关闭日志文件句柄
+        log_file = getattr(p, "_log_file", None)
+        if log_file and not log_file.closed:
+            log_file.close()
 
 
 def main():
@@ -207,6 +268,10 @@ def main():
     args = parser.parse_args()
 
     print_banner()
+
+    # 清除代理环境变量，防止代理拦截本地请求
+    clear_proxy_env()
+    print(f"  {GREEN}✓{RESET} 已清除代理环境变量（避免 localhost 被代理拦截）")
 
     # 环境检查
     print(f"\n  {BOLD}环境检查{RESET}")
@@ -260,6 +325,10 @@ def main():
         if start_react:
             wait_for_server(args.react_port, "React 前端", 20)
 
+        # 自动触发数据刷新（后台异步，不阻塞启动）
+        if start_be:
+            trigger_data_refresh(args.api_port)
+
         # 输出信息
         print(f"\n  {GREEN}{BOLD}✅ 服务已启动{RESET}")
         if start_be:
@@ -280,11 +349,28 @@ def main():
             elif start_be:
                 webbrowser.open(f"http://localhost:{args.api_port}/docs")
 
-        print(f"\n  {DIM}按 Ctrl+C 停止所有服务...{RESET}")
+        print(f"\n  {DIM}按 Ctrl+C 停止所有服务...{RESET}\n")
 
-        # 保持运行
+        # 保持运行，同时监控进程健康
+        restart_count = {}
+        max_restarts = 3
         while any(p.poll() is None for p in procs):
-            time.sleep(0.5)
+            for i, p in enumerate(procs):
+                if p.poll() is not None:
+                    exit_code = p.returncode
+                    restart_count[i] = restart_count.get(i, 0) + 1
+                    if restart_count[i] <= max_restarts:
+                        print(f"\n  {YELLOW}⚠ 进程异常退出 (code={exit_code})，正在重启... (第{restart_count[i]}次){RESET}")
+                        if start_be and i == 0:
+                            procs[i] = start_api(args.api_host, args.api_port)
+                            time.sleep(3)
+                        elif start_react:
+                            react_proc = start_frontend_react(args.react_port)
+                            if react_proc:
+                                procs[i] = react_proc
+                    else:
+                        print(f"\n  {RED}✗ 进程重启次数超限，请检查 logs/api.log{RESET}")
+            time.sleep(2)
 
     except KeyboardInterrupt:
         print(f"\n\n  {YELLOW}正在停止服务...{RESET}")

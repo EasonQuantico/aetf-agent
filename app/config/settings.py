@@ -7,6 +7,8 @@ from typing import Optional
 from pydantic_settings import BaseSettings
 from pydantic import Field
 
+from app.config.credentials import get_key_source, resolve_api_key
+
 # 项目根目录
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -32,42 +34,68 @@ class LLMConfig(BaseSettings):
     model_config = {"env_file": str(PROJECT_ROOT / ".env"), "extra": "ignore"}
 
     def get_llm_config(self) -> dict:
-        """根据 provider 返回对应 LLM 配置"""
+        """根据 provider 返回对应 LLM 配置
+
+        安全策略: API Key 不在配置对象中固化, 而是每次调用时经
+        `resolve_api_key` 动态解析, 以保证运行时注入的凭证能够立即生效。
+
+        优先级: 运行时用户输入 > 环境变量（默认禁用）
+        注意: .env 文件中的 *_API_KEY 字段已不再作为凭证来源，
+              仅用于兼容读取，实际解析时被忽略。
+        """
         if self.provider == "openai":
             return {
                 "provider": "openai",
-                "api_key": self.openai_api_key,
+                "api_key": resolve_api_key("openai", self.openai_api_key),
                 "api_base": self.openai_api_base,
                 "model": self.openai_model,
+                "api_key_source": get_key_source("openai", self.openai_api_key),
             }
         elif self.provider == "anthropic":
             return {
                 "provider": "anthropic",
-                "api_key": self.anthropic_api_key,
+                "api_key": resolve_api_key("anthropic", self.anthropic_api_key),
                 "model": self.anthropic_model,
+                "api_key_source": get_key_source("anthropic", self.anthropic_api_key),
             }
         elif self.provider == "deepseek":
             return {
                 "provider": "deepseek",
-                "api_key": self.deepseek_api_key,
+                "api_key": resolve_api_key("deepseek", self.deepseek_api_key),
                 "api_base": self.deepseek_api_base,
                 "model": self.deepseek_model,
+                "api_key_source": get_key_source("deepseek", self.deepseek_api_key),
             }
         elif self.provider == "ollama":
             return {
                 "provider": "ollama",
                 "base_url": self.ollama_base_url,
                 "model": self.ollama_model,
+                "api_key_source": "none",  # 本地部署无需凭证
             }
         elif self.provider == "mimo":
             return {
                 "provider": "mimo",
-                "api_key": self.mimo_api_key,
+                "api_key": resolve_api_key("mimo", self.mimo_api_key),
                 "api_base": self.mimo_api_base,
                 "model": self.mimo_model,
+                "api_key_source": get_key_source("mimo", self.mimo_api_key),
             }
         else:
             raise ValueError(f"Unsupported LLM provider: {self.provider}")
+
+    def get_safe_snapshot(self) -> dict:
+        """返回可安全对外输出的配置快照（凭证已脱敏）
+
+        用于健康检查、测试报告、前端展示等场景。
+        严禁在本方法返回值中出现可用凭证。
+        """
+        from app.config.credentials import mask_key
+
+        cfg = self.get_llm_config()
+        if "api_key" in cfg:
+            cfg["api_key"] = mask_key(cfg["api_key"])
+        return cfg
 
 
 class RedisConfig(BaseSettings):

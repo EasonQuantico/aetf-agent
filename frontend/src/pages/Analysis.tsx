@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Card, Input, Button, Row, Col, Tag, Spin, Descriptions, message, Divider, Statistic, Alert } from 'antd';
-import { SearchOutlined, ArrowUpOutlined, ArrowDownOutlined } from '@ant-design/icons';
-import { analysisApi, type StockAnalysisResult } from '../services/api';
+import { Card, Input, Button, Row, Col, Tag, Spin, Descriptions, message, Statistic, Alert, Typography, Space } from 'antd';
+import { SearchOutlined, ArrowUpOutlined, ArrowDownOutlined, RobotOutlined, BulbOutlined, SaveOutlined } from '@ant-design/icons';
+import { analysisApi, historyApi, type StockAnalysisResult } from '../services/api';
+
+const { Text, Paragraph } = Typography;
 
 const signalColor = (signal: string) => {
   if (signal === 'buy') return 'red';
@@ -15,9 +17,62 @@ const signalText = (signal: string) => {
   return '持有';
 };
 
+// 格式化推理文本，将结构化内容美化显示
+const formatReasoning = (text: string) => {
+  if (!text) return <Text type="secondary">暂无分析内容</Text>;
+  
+  // 按双换行分割段落
+  const sections = text.split('\n\n').filter(s => s.trim());
+  
+  return (
+    <div style={{ lineHeight: 1.8 }}>
+      {sections.map((section, index) => {
+        const trimmed = section.trim();
+        
+        // 检测标题部分（以[开头]）
+        if (trimmed.startsWith('[') && trimmed.includes(']')) {
+          const bracketEnd = trimmed.indexOf(']');
+          const title = trimmed.substring(0, bracketEnd + 1);
+          const content = trimmed.substring(bracketEnd + 1).trim();
+          
+          return (
+            <div key={index} style={{ marginBottom: 16 }}>
+              <div style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                marginBottom: 8,
+                padding: '6px 12px',
+                background: title.includes('LLM') ? '#f6ffed' : '#e6f7ff',
+                borderRadius: 6,
+                borderLeft: `3px solid ${title.includes('LLM') ? '#52c41a' : '#1890ff'}`
+              }}>
+                {title.includes('LLM') ? <BulbOutlined style={{ color: '#52c41a', marginRight: 8 }} /> : <RobotOutlined style={{ color: '#1890ff', marginRight: 8 }} />}
+                <Text strong style={{ fontSize: 14 }}>{title}</Text>
+              </div>
+              {content && (
+                <Paragraph style={{ margin: 0, paddingLeft: 12, whiteSpace: 'pre-wrap' }}>
+                  {content}
+                </Paragraph>
+              )}
+            </div>
+          );
+        }
+        
+        // 普通段落
+        return (
+          <Paragraph key={index} style={{ marginBottom: 12, whiteSpace: 'pre-wrap' }}>
+            {trimmed}
+          </Paragraph>
+        );
+      })}
+    </div>
+  );
+};
+
 export default function Analysis() {
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<StockAnalysisResult | null>(null);
 
   const handleAnalyze = async () => {
@@ -37,6 +92,22 @@ export default function Analysis() {
       message.error('分析失败，请检查代码是否正确');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!result) {
+      message.warning('暂无分析结果可保存');
+      return;
+    }
+    setSaving(true);
+    try {
+      await historyApi.save('stock_analysis', `${result.code}_${result.name}`, result);
+      message.success('已保存到历史记录');
+    } catch {
+      message.error('保存失败');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -84,6 +155,21 @@ export default function Analysis() {
 
       {result && (
         <>
+          {/* 保存按钮 */}
+          <Card style={{ marginBottom: 16 }}>
+            <Space>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                onClick={handleSave}
+                loading={saving}
+              >
+                保存到历史记录
+              </Button>
+              <Tag color="blue">{result.code} {result.name}</Tag>
+            </Space>
+          </Card>
+
           {/* 基本信息 */}
           <Card title={`${result.name} (${result.code})`} style={{ marginBottom: 16 }}>
             <Row gutter={16}>
@@ -107,10 +193,10 @@ export default function Analysis() {
                 <Statistic title="PB" value={result.quote.pb} precision={2} />
               </Col>
               <Col span={4}>
-                <Statistic title="总市值" value={result.quote.market_cap} precision={2} suffix="亿" />
+                <Statistic title="总市值" value={result.quote.market_cap ?? undefined} precision={2} suffix="亿" />
               </Col>
               <Col span={4}>
-                <Statistic title="换手率" value={result.quote.turnover_rate} precision={2} suffix="%" />
+                <Statistic title="换手率" value={result.quote.turnover_rate ?? undefined} precision={2} suffix="%" />
               </Col>
             </Row>
           </Card>
@@ -221,17 +307,31 @@ export default function Analysis() {
           {/* Agent 分析详情 */}
           <Row gutter={16}>
             <Col xs={24} md={12}>
-              <Card title="Buffett 分析" style={{ marginBottom: 16 }}>
-                <div style={{ whiteSpace: 'pre-wrap', maxHeight: 400, overflow: 'auto' }}>
-                  {result.buffett.reasoning}
-                </div>
+              <Card 
+                title={
+                  <div style={{ display: 'flex', alignItems: 'center' }}>
+                    <RobotOutlined style={{ color: '#1890ff', marginRight: 8 }} />
+                    <span>巴菲特价值投资分析</span>
+                  </div>
+                }
+                style={{ marginBottom: 16 }}
+                bodyStyle={{ padding: '16px 24px' }}
+              >
+                {formatReasoning(result.buffett.reasoning)}
               </Card>
             </Col>
             <Col xs={24} md={12}>
-              <Card title="Munger 分析" style={{ marginBottom: 16 }}>
-                <div style={{ whiteSpace: 'pre-wrap', maxHeight: 400, overflow: 'auto' }}>
-                  {result.munger.reasoning}
-                </div>
+              <Card 
+                title={
+                  <div style={{ display: 'flex', alignItems: 'center' }}>
+                    <BulbOutlined style={{ color: '#52c41a', marginRight: 8 }} />
+                    <span>芒格逆向思维分析</span>
+                  </div>
+                }
+                style={{ marginBottom: 16 }}
+                bodyStyle={{ padding: '16px 24px' }}
+              >
+                {formatReasoning(result.munger.reasoning)}
               </Card>
             </Col>
           </Row>
