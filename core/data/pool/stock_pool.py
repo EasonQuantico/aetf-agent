@@ -251,6 +251,35 @@ class StockPool:
             self._provider = get_data_provider()
         return self._provider
 
+    def _apply_min_repeat_filter(self, df: pd.DataFrame, source: str) -> pd.DataFrame:
+        """缓存数据按当前请求的 min_repeat 重新过滤.
+
+        缓存保存时使用的是保存时刻的 min_repeat, 与本次请求可能不同:
+        - 请求值更高 → 缓存含不符合项, 必须过滤 (否则泄漏低重复个股)
+        - 请求值更低 → 缓存已丢失低重复项无法恢复, 原样返回
+        """
+        try:
+            min_repeat = int(self.config.stock_min_repeat)
+        except Exception:
+            return df
+        if min_repeat <= 1 or df.empty:
+            return df
+        # 新鲜拉取路径内部列为 count; 缓存(内存/parquet)保存的是重命名后的 repeat_count
+        if "count" in df.columns:
+            count_col = "count"
+        elif "repeat_count" in df.columns:
+            count_col = "repeat_count"
+        else:
+            return df
+        filtered = df[df[count_col] >= min_repeat]
+        dropped = len(df) - len(filtered)
+        if dropped > 0:
+            logger.info(
+                f"Stock pool: cache({source}) re-filtered by min_repeat="
+                f"{min_repeat}, dropped {dropped}/{len(df)} stocks"
+            )
+        return filtered.reset_index(drop=True)
+
     def extract_stocks_from_etfs(self, etf_codes: List[str], etf_meta: Dict = None, force_refresh: bool = False) -> pd.DataFrame:
         """Extract stocks from ETF holdings, filter by repeat count.
 
@@ -265,7 +294,7 @@ class StockPool:
         # Check memory cache
         if not force_refresh and self._is_cache_valid():
             logger.info(f"Stock pool: returning cached data ({len(self._cache)} stocks)")
-            return self._cache
+            return self._apply_min_repeat_filter(self._cache, "memory")
 
         # Check daily file cache
         if not force_refresh:
@@ -274,7 +303,7 @@ class StockPool:
             if daily_cache is not None and not daily_cache.empty:
                 self._cache = daily_cache
                 self._cache_time = time.time()
-                return daily_cache
+                return self._apply_min_repeat_filter(daily_cache, "daily-file")
 
         # Import provider here to avoid circular imports
         from core.data.astock.provider import get_data_provider
@@ -298,7 +327,27 @@ class StockPool:
         # Collect all holdings
         all_holdings = []
         total_etfs = len(etf_codes)
+
+        # 快速失败护栏（2026-09-04 测试发现: 代理/网络故障时逐只耗尽超时,
+        # 30+ 只 ETF 可挂起十几分钟, 无任何总量控制）
+        # 1) 全局时间预算: 超过即停止拉取, 返回已获取的部分数据
+        # 2) 连续失败熔断: 连续 N 次拉取失败判定网络不可用, 立即中止
+        started = time.time()
+        budget_seconds = 120.0
+        consecutive_failures = 0
+        max_consecutive_failures = 5
+
         for i, etf_code in enumerate(etf_codes):
+            # 全局预算检查
+            elapsed = time.time() - started
+            if elapsed > budget_seconds:
+                logger.warning(
+                    f"Stock pool: fetch budget exhausted ({elapsed:.0f}s > "
+                    f"{budget_seconds:.0f}s), stop at ETF {i + 1}/{total_etfs}, "
+                    f"collected {len(all_holdings)} holdings"
+                )
+                break
+
             # 进度回调
             if self._progress_callback:
                 self._progress_callback("stock_holdings", i + 1, total_etfs,
@@ -314,14 +363,27 @@ class StockPool:
                 if not holdings.empty:
                     holdings["etf_code"] = etf_code
                     all_holdings.append(holdings)
+                    consecutive_failures = 0
+                else:
+                    consecutive_failures += 1
             except Exception as e:
+                consecutive_failures += 1
                 logger.debug(f"Stock pool: failed to get holdings for {etf_code}: {e}")
+
+            # 连续失败熔断: 判定数据源不可用, 不再逐只耗尽超时
+            if consecutive_failures >= max_consecutive_failures:
+                logger.warning(
+                    f"Stock pool: {consecutive_failures} consecutive failures, "
+                    f"data source appears unreachable, abort remaining "
+                    f"{total_etfs - i - 1} ETFs"
+                )
+                break
 
         if not all_holdings:
             fallback = self._load_latest_daily_cache_any()
             if fallback is not None:
                 logger.warning("Stock pool: no holdings collected, using latest cached stock pool")
-                return fallback
+                return self._apply_min_repeat_filter(fallback, "latest-cache")
             logger.error("Stock pool: no holdings data collected")
             return pd.DataFrame()
 
@@ -486,9 +548,26 @@ class StockPool:
 
         total = len(df)
         current = 0
+
+        # 快速失败护栏: 与 extract_stocks_from_etfs 相同的总量控制
+        # (行情属"逐股增强"性质, 预算到点后返回部分增强结果即可)
+        started = time.time()
+        budget_seconds = 150.0
+        consecutive_failures = 0
+        max_consecutive_failures = 8
+
         for idx, row in df.iterrows():
             stock_code = row["stock_code"]
             current += 1
+
+            # 全局预算检查
+            if time.time() - started > budget_seconds:
+                logger.warning(
+                    f"Stock pool: quote budget exhausted "
+                    f"({time.time() - started:.0f}s > {budget_seconds:.0f}s), "
+                    f"stop at stock {current}/{total}"
+                )
+                break
 
             if progress_callback:
                 progress_callback("stock_quotes", current, total,
@@ -508,8 +587,21 @@ class StockPool:
                     df.at[idx, "amount"] = quote.get("amount")
                     df.at[idx, "close"] = quote.get("close")
                     df.at[idx, "turnover_rate"] = quote.get("turn_over_rate")
+                    consecutive_failures = 0
+                else:
+                    consecutive_failures += 1
             except Exception as e:
+                consecutive_failures += 1
                 logger.debug(f"Stock pool: failed to get quote for {stock_code}: {e}")
+
+            # 连续失败熔断
+            if consecutive_failures >= max_consecutive_failures:
+                logger.warning(
+                    f"Stock pool: {consecutive_failures} consecutive quote "
+                    f"failures, data source unreachable, abort remaining "
+                    f"{total - current} stocks"
+                )
+                break
 
         # Convert to numeric
         for col in ["current_price", "change_pct", "volume", "amount", "close", "turnover_rate"]:

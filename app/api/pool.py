@@ -184,6 +184,11 @@ async def get_stock_pool(
             latest_cache = _load_latest_daily_parquet('stock_pool')
             if latest_cache is not None:
                 logger.warning('Stock pool: using latest daily cache after failed extraction')
+                # 回落缓存按本次请求的 min_repeat 重新过滤(缓存保存时的阈值可能不同)
+                if min_repeat > 1 and not latest_cache.empty and 'repeat_count' in latest_cache.columns:
+                    dropped = len(latest_cache)
+                    latest_cache = latest_cache[latest_cache['repeat_count'] >= min_repeat]
+                    logger.info(f'Stock pool: fallback cache re-filtered by min_repeat={min_repeat}, dropped {dropped - len(latest_cache)}/{dropped} stocks')
                 items = _safe_serialize(latest_cache)
 
         return {
