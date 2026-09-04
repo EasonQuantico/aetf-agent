@@ -27,11 +27,12 @@ fi
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT" || exit 0
 
+# --strict: 扫描器内部异常(rc=2)同样阻断, 宁可误伤不可漏放
 "$PY" scripts/scan_secrets.py --staged --strict
 rc=$?
 
-# 退出码: 0=通过  1=发现凭证(阻断)  2=扫描器异常(放行, 避免误伤)
-if [ "$rc" -eq 1 ]; then
+# 退出码: 0=通过  1=发现凭证(阻断)  2=扫描器异常(--strict 下阻断)
+if [ "$rc" -eq 1 ] || [ "$rc" -eq 2 ]; then
     exit 1
 fi
 

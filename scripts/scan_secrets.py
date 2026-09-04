@@ -323,17 +323,27 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="凭证泄露扫描器")
     parser.add_argument("--staged", action="store_true", help="只扫描 git 暂存区文件")
     parser.add_argument("--verbose", action="store_true", help="显示扫描文件数")
+    parser.add_argument("--strict", action="store_true",
+                        help="严格模式: 扫描器内部异常时返回 2(阻断) 而非静默放行")
     args = parser.parse_args()
 
     files = list(iter_staged_files()) if args.staged else list(iter_workspace_files())
     blocked: List[str] = []
+    anomalies: List[str] = []
 
     for path in files:
         try:
             rel = path.relative_to(PROJECT_ROOT)
         except ValueError:
             rel = path
-        for lineno, kind, snippet in scan_file(path):
+        try:
+            findings = scan_file(path)
+        except Exception as exc:
+            # 单文件扫描异常: 宽松模式跳过, 严格模式记录待阻断
+            if args.strict:
+                anomalies.append(f"  {rel}  [scan-error]  {exc}")
+            continue
+        for lineno, kind, snippet in findings:
             blocked.append(f"  {rel}:{lineno}  [{kind}]  {snippet}")
 
     total = len(blocked)
@@ -356,6 +366,12 @@ def main() -> int:
         return 1
 
     scope = "暂存区" if args.staged else "工作区"
+    if anomalies:
+        print(f"[凭证扫描] {scope}扫描异常 {len(anomalies)} 个文件(严格模式, 已阻断)", file=sys.stderr)
+        for line in anomalies[:50]:
+            print(line, file=sys.stderr)
+        print("处理建议: 检查文件权限/编码, 或临时移除 --strict (不推荐)", file=sys.stderr)
+        return 2
     print(f"[凭证扫描] {scope}未发现疑似凭证（{len(files)} 个文件）")
     if args.verbose:
         print(f"[凭证扫描] 已扫描 {len(files)} 个文件")
@@ -367,4 +383,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except Exception as exc:  # 扫描器异常不应阻断正常开发
         print(f"[凭证扫描] 扫描器异常, 跳过检查: {exc}", file=sys.stderr)
-        sys.exit(0)
+        # 严格模式下顶层异常同样阻断(如参数错误后的意外崩溃)
+        sys.exit(2 if "--strict" in sys.argv else 0)
