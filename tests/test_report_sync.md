@@ -198,7 +198,7 @@
 | # | 测试项 | 结果 | 预期 | 实际 | 说明 |
 |---|--------|------|------|------|------|
 | 1 | LLM provider | PASS | mimo | mimo |  |
-| 2 | MIMO API Key | PASS | Not None | tp-cbb60glcqliqh3vlm6ljk7qqgyf4lpdhcryxi |  |
+| 2 | MIMO API Key | PASS | Not None | ***CONFIGURED(len=40)*** |  |
 | 3 | MIMO Model | PASS | mimo-v2.5 | mimo-v2.5 |  |
 | 4 | get_llm_config provider | PASS | mimo | mimo |  |
 | 5 | get_llm_config含api_key | PASS | api_key in container | api_key NOT in container |  |

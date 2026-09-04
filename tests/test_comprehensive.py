@@ -57,6 +57,46 @@ class TestResult:
         return f"[{status}] {self.module} > {self.name}"
 
 
+# ============================================================
+# 敏感信息脱敏 (防止 API Key 等密钥写入测试报告)
+# ============================================================
+
+# 测试项名称命中这些关键词时, 实际值将被脱敏
+_SECRET_NAME_KEYWORDS = ("key", "secret", "token", "password", "passwd", "credential")
+
+# 兜底正则: 报告输出前对常见密钥格式做全文脱敏
+_SECRET_PATTERNS = __import__("re").compile(
+    r"(sk-ant-[A-Za-z0-9_\-]{8,}"
+    r"|sk-proj-[A-Za-z0-9_\-]{8,}"
+    r"|sk-svc[A-Za-z0-9_\-]*-[A-Za-z0-9_\-]{8,}"
+    r"|sk-[A-Za-z0-9]{16,}"
+    r"|tp-[a-z0-9]{16,}"
+    r"|ghp_[A-Za-z0-9]{16,}"
+    r"|github_pat_[A-Za-z0-9_]{16,}"
+    r"|xox[bap]-[A-Za-z0-9\-]{10,}"
+    r"|Bearer\s+[A-Za-z0-9_\-\.]{16,})"
+)
+
+
+def mask_secret(name: str, value) -> str:
+    """若测试项名称疑似敏感信息, 返回脱敏描述而不是真实值。
+
+    例如: "tp-abc123..." -> "***CONFIGURED(len=36)***"
+    """
+    if value is None:
+        return "None"
+    lower = str(name).lower()
+    if any(k in lower for k in _SECRET_NAME_KEYWORDS):
+        text = str(value)
+        return f"***CONFIGURED(len={len(text)})***"
+    return str(value)[:50]
+
+
+def scrub_secrets(text: str) -> str:
+    """对文本中出现的常见密钥格式做兜底脱敏。"""
+    return _SECRET_PATTERNS.sub("***REDACTED***", text)
+
+
 class TestRunner:
     """测试运行器"""
     def __init__(self):
@@ -98,7 +138,9 @@ class TestRunner:
 
     def assert_not_none(self, name, module, value, detail=""):
         passed = value is not None
-        r = TestResult(name, module, passed, "Not None", "None" if value is None else str(value)[:50], detail)
+        # 脱敏: 防止 API Key 等敏感值被写入测试报告 (安全修复)
+        actual = mask_secret(name, value) if value is not None else "None"
+        r = TestResult(name, module, passed, "Not None", actual, detail)
         self.results.append(r)
         return passed
 
@@ -180,7 +222,8 @@ class TestRunner:
         lines.append(f"---")
         lines.append(f"")
         lines.append(f"*报告生成于 {now}，执行耗时 {duration:.1f}s*")
-        return "\n".join(lines)
+        # 兜底脱敏: 对常见密钥格式做全文替换, 防止任何路径泄露 (安全修复)
+        return scrub_secrets("\n".join(lines))
 
 
 # 全局测试运行器
