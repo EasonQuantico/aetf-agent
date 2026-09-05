@@ -377,7 +377,50 @@ export const dataHealthApi = {
 
   reset: () =>
     api.post<{ message: string; status: string }>('/data-health/reset'),
+
+  // ============================================================
+  // API 数据源主动探测(监控看板)
+  // ============================================================
+  probe: (force = false) =>
+    api.get<ApiProbeResponse>('/data-health/probe', { params: { force } }),
 };
+
+// API 探测结果类型
+export interface ApiProbeSource {
+  key: string;
+  name: string;
+  purpose: string;
+  status: 'ok' | 'degraded' | 'down' | 'not_configured' | 'passive_only' | 'unknown';
+  latency_ms: number | null;
+  error: string | null;
+  sample: string | null;
+  auth: string;
+  limits: string;
+  detail: string;
+  passive?: {
+    total_requests: number;
+    success_rate: number | null;
+    failure_count: number;
+    avg_response_ms: number | null;
+    last_error: string | null;
+  };
+}
+
+export interface ApiProbeResponse {
+  summary: {
+    total: number;
+    ok: number;
+    degraded: number;
+    down: number;
+    not_configured: number;
+    passive_only: number;
+    probe_elapsed_s: number;
+  };
+  sources: ApiProbeSource[];
+  project_throttle: Record<string, string>;
+  checked_at: string;
+  cached: boolean;
+}
 
 // ============================================================
 // LLM 凭证与连接检查 API

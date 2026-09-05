@@ -121,6 +121,27 @@ def _get_cache_stats() -> dict:
     return stats
 
 
+@router.get("/data-health/probe")
+async def probe_data_apis(force: bool = False):
+    """主动探测各金融数据 API 可用性(监控看板数据源)
+
+    对每个数据源发一次最小请求(硬超时 6s), 汇总状态/延迟/使用限制,
+    并附加 DataHealthMonitor 的被动成功率统计。
+    结果缓存 30s; force=true 绕过缓存立即探测。
+
+    Args:
+        force: 绕过缓存强制探测
+    """
+    try:
+        from core.data.api_probe import run_all_probes, attach_passive_stats
+        payload = run_all_probes(force=force)
+        payload = attach_passive_stats(payload)
+        return payload
+    except Exception as e:
+        logger.error(f"API 探测失败: {e}")
+        raise HTTPException(status_code=500, detail=f"API 探测失败: {str(e)}")
+
+
 @router.get("/data-health")
 async def get_data_health():
     """获取数据源健康状态报告

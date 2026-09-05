@@ -8,6 +8,7 @@ import {
   FilterOutlined,
   StockOutlined,
   SettingOutlined,
+  DashboardOutlined,
 } from '@ant-design/icons';
 import Home from './pages/Home';
 import Pool from './pages/Pool';
@@ -17,6 +18,7 @@ import Backtest from './pages/Backtest';
 import History from './pages/History';
 import Scan from './pages/Scan';
 import SettingsPage from './pages/Settings';
+import ApiMonitor from './pages/ApiMonitor';
 
 const { Header, Content, Sider } = Layout;
 
@@ -28,6 +30,7 @@ const menuItems = [
   { key: '/scoring', icon: <BarChartOutlined />, label: '评分汇总' },
   { key: '/backtest', icon: <BarChartOutlined />, label: '回测报告' },
   { key: '/history', icon: <HistoryOutlined />, label: '历史记录' },
+  { key: '/apimonitor', icon: <DashboardOutlined />, label: 'API监控' },
   { key: '/settings', icon: <SettingOutlined />, label: '模型设置' },
 ];
 
@@ -135,6 +138,7 @@ export default function App() {
                 <Route path="/scoring" element={<Scoring />} />
                 <Route path="/backtest" element={<Backtest />} />
                 <Route path="/history" element={<History />} />
+                <Route path="/apimonitor" element={<ApiMonitor />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Routes>
             </Content>

@@ -30,8 +30,8 @@ def test_wudao_client():
             print("   请在 .env 文件中配置 WUDAO_API_KEY")
             return False
         
-        # 安全: 仅回显前4位与总长度, 不输出可复原的密钥片段
-        print(f"✓ WUDAO_API_KEY 已配置: {api_key[:4]}{'*' * 8} (共 {len(api_key)} 位)")
+        # 安全: 不回显任何密钥片段(MIMO 泄露教训), 仅确认已配置
+        print(f"✓ WUDAO_API_KEY 已配置 (脱敏, 长度 {len(api_key)} 位)")
         
         # 创建客户端
         client = WudaoMCPClient(api_key=api_key)
